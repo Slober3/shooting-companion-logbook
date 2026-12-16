@@ -30,3 +30,5 @@ De test gebruikt fictieve cijfers voor BR50 en ISSF. De controle verifieert pakk
 Een schone bouwmap krijgt een tijdelijke lokale testsleutel. Alleen nieuwe builds met dezelfde lokale sleutel kunnen dezelfde installatie bijwerken. Deel de map `build/` nooit. Deze bron bevat geen releasesleutel. Elke schone CI-run krijgt een eigen testsleutel. Reken daarom niet op een update over een eerder geïnstalleerde testversie. Verwijder bij een handtekeningconflict geen installatie met gegevens die je wilt behouden.
 
 De workflow in `.github/workflows/scorelog-klassiek.yml` draait alleen bij een push naar `rollback/0.4.4-classic` in de aangewezen repository. De download in Actions bevat alleen de test-APK en de SHA-256. Het archief verloopt na 14 dagen of eerder als het beleid van de repository dit vereist.
+
+Voor een GitHub-build: open [Actions](https://github.com/Slober3/shooting-companion-logbook/actions), kies **Scorelog Klassiek APK** en open de geslaagde run voor deze branch. Download het gelijknamige artefact onder **Artifacts**; voor downloaden moet je bij GitHub ingelogd zijn. Het ZIP-bestand bevat de APK en de controlesom.
