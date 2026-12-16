@@ -65,6 +65,21 @@ final class ScoreSheet extends Dialog {
     setContentView(p);
     getWindow().setLayout(FILL, FILL);
     LinearLayout header = ui.bar(p, "Score overnemen", this::cancel);
+    TextView toDiagram =
+        ui.add(
+            header,
+            ui.btn(
+                "2D",
+                null,
+                PALE,
+                TEAL,
+                () -> {
+                  dismiss();
+                  a.diagram(target);
+                }),
+            WRAP,
+            44);
+    toDiagram.setTextSize(14);
     if (grid) {
       TextView title = (TextView) header.getChildAt(1);
       if (ui.compact()) title.setTextSize(17);
@@ -286,6 +301,7 @@ final class ScoreSheet extends Dialog {
     next.total = parse(total);
     if (grid) for (int i = 0; i < CELLS; i++) next.boxes[i] = parse(cells[i]);
     next.maximum = parse(maximum);
+    next.geometry = target.scores.geometry == null ? null : target.scores.geometry.copy();
     if (next.total == null && (!grid || next.filled() == 0)) next.maximum = null;
     if (next.maximum != null) {
       String scored = next.total;

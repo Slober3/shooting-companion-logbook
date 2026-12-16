@@ -121,11 +121,93 @@ final class Analysis {
       arrow(row);
     }
     if (!series.rows.isEmpty()) {
+      clusterEvolutionCard();
       ui.gap(body, 18);
       TextView header = ui.line(body, ui.tag("SESSIES · NIEUWSTE EERST", SUB));
       header.setAccessibilityHeading(true);
       ui.gap(body, 8);
       rows(series.rows.size() - 1);
+    }
+  }
+
+  private void clusterEvolutionCard() {
+    List<Logbook.Turn> turns = new ArrayList<>();
+    for (Journal.Item item : series.rows) turns.add(item.turn);
+    ClusterAnalyzer.MultiSessionSummary summary = ClusterAnalyzer.summarizeSessions(turns);
+    if (summary.sessionCount == 0) return;
+
+    ui.gap(body, 12);
+    LinearLayout box = ui.line(body, ui.col());
+    ui.card(box, WHITE, 16, LINE);
+    ui.pad(box, ui.compact() ? 12 : 15, 13, 13);
+    ui.line(
+        box,
+        ui.label(
+            "2D-clusteroverzicht ("
+                + number(summary.sessionCount, "sessie", "sessies")
+                + ")",
+            16,
+            INK,
+            true));
+    ui.gap(box, 10);
+
+    LinearLayout metrics = ui.line(box, ui.row());
+    stat(
+        metrics,
+        "Gem. ES (hart)",
+        TargetGeometry.formatFixed(summary.meanExtremeSpreadCenterMm, 1) + " mm");
+    stat(
+        metrics,
+        "Gem. ES (incl. Ø)",
+        TargetGeometry.formatFixed(summary.meanExtremeSpreadEdgeMm, 1) + " mm");
+    stat(
+        metrics,
+        "Gem. Mean Radius",
+        TargetGeometry.formatFixed(summary.meanMeanRadiusMm, 1) + " mm");
+
+    ui.gap(box, 8);
+    ui.line(
+        box,
+        ui.label(
+            "Gemiddelde zwaartepunt-afwijking t.o.v. (0, 0): "
+                + TargetGeometry.formatFixed(summary.meanCentroidOffsetMm, 2)
+                + " mm",
+            13,
+            SUB,
+            false));
+
+    List<String> notes = new ArrayList<>();
+    if (summary.sessionsWithOutliers > 0) {
+      notes.add(
+          "Uitschieters in "
+              + summary.sessionsWithOutliers
+              + " van "
+              + summary.sessionCount
+              + " sessies ("
+              + summary.totalOutliers
+              + " totaal)");
+    }
+    if (summary.verticalDominantSessions >= 2
+        || (summary.sessionCount == 1 && summary.verticalDominantSessions == 1)) {
+      notes.add(
+          "Terugkerend meer verticale spreiding ("
+              + summary.verticalDominantSessions
+              + "/"
+              + summary.sessionCount
+              + " sessies)");
+    }
+    if (summary.horizontalDominantSessions >= 2
+        || (summary.sessionCount == 1 && summary.horizontalDominantSessions == 1)) {
+      notes.add(
+          "Terugkerend meer horizontale spreiding ("
+              + summary.horizontalDominantSessions
+              + "/"
+              + summary.sessionCount
+              + " sessies)");
+    }
+    if (!notes.isEmpty()) {
+      ui.gap(box, 6);
+      ui.line(box, ui.label(String.join(" · ", notes), 13, WARN, true));
     }
   }
 

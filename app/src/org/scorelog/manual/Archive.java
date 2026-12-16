@@ -10,10 +10,10 @@ import android.database.sqlite.SQLiteOpenHelper;
 import java.util.*;
 import org.json.*;
 
-/** A single SQLite row atomically replaces all manual values belonging to one session. */
+/** A single SQLite row atomically replaces all manual and 2D geometry values of one session. */
 final class Archive extends SQLiteOpenHelper {
   Archive(Context context) {
-    super(context.getApplicationContext(), "scorelog.db", null, 1);
+    super(context.getApplicationContext(), "scorelog.db", null, 2);
   }
 
   @Override
@@ -21,17 +21,66 @@ final class Archive extends SQLiteOpenHelper {
     db.execSQL(
         "CREATE TABLE sessions (id TEXT PRIMARY KEY NOT NULL, day TEXT NOT NULL,"
             + " variant TEXT NOT NULL, created INTEGER NOT NULL, revision INTEGER NOT NULL,"
-            + " total TEXT, maximum TEXT, fields TEXT NOT NULL)");
+            + " total TEXT, maximum TEXT, fields TEXT NOT NULL, geometry TEXT)");
   }
 
   @Override
   public void onUpgrade(SQLiteDatabase db, int before, int after) {
+    if (before == 1 && after == 2) {
+      db.execSQL("ALTER TABLE sessions ADD COLUMN geometry TEXT");
+      return;
+    }
     throw new IllegalStateException("Onbekende opslagversie");
   }
 
   static final class Records {
     final List<Turn> items = new ArrayList<>();
     int unreadable;
+  }
+
+  private static TargetGeometry.GeometryData parseGeometry(String raw) throws JSONException {
+    if (raw == null || raw.trim().isEmpty()) return null;
+    JSONObject obj = new JSONObject(raw);
+    TargetGeometry.Profile profile = TargetGeometry.Profile.valueOf(obj.getString("profile"));
+    TargetGeometry.EdgeMode mode = TargetGeometry.EdgeMode.valueOf(obj.getString("edgeMode"));
+    java.math.BigDecimal diameter = TargetGeometry.parseDiameterMm(obj.getString("diameter"));
+    JSONArray arr = obj.getJSONArray("points");
+    List<TargetGeometry.DataPoint> pts = new ArrayList<>(arr.length());
+    for (int i = 0; i < arr.length(); i++) {
+      JSONObject item = arr.getJSONObject(i);
+      pts.add(
+          new TargetGeometry.DataPoint(
+              item.getString("id"),
+              item.getInt("bull"),
+              TargetGeometry.parseSignedMm(item.getString("x")),
+              TargetGeometry.parseSignedMm(item.getString("y")),
+              item.optBoolean("miss", false)));
+    }
+    return new TargetGeometry.GeometryData(profile, mode, diameter, pts);
+  }
+
+  private static String serializeGeometry(TargetGeometry.GeometryData g) {
+    if (g == null) return null;
+    try {
+      JSONObject obj = new JSONObject();
+      obj.put("profile", g.profile.name());
+      obj.put("edgeMode", g.edgeMode.name());
+      obj.put("diameter", g.pointDiameterMm.toPlainString());
+      JSONArray arr = new JSONArray();
+      for (TargetGeometry.DataPoint p : g.points) {
+        JSONObject item = new JSONObject();
+        item.put("id", p.id);
+        item.put("bull", p.bullIndex);
+        item.put("x", p.xMm.toPlainString());
+        item.put("y", p.yMm.toPlainString());
+        if (p.miss) item.put("miss", true);
+        arr.put(item);
+      }
+      obj.put("points", arr);
+      return obj.toString();
+    } catch (JSONException unexpected) {
+      throw new IllegalStateException(unexpected);
+    }
   }
 
   private static Turn parse(Cursor c) throws JSONException {
@@ -42,6 +91,7 @@ final class Archive extends SQLiteOpenHelper {
     if (entries.length() != CELLS) throw new JSONException("Onjuist aantal velden");
     for (int i = 0; i < CELLS; i++)
       if (!entries.isNull(i)) s.boxes[i] = Scores.parse(entries.getString(i));
+    if (!c.isNull(8)) s.geometry = parseGeometry(c.getString(8));
     Turn t =
         new Turn(
             c.getString(0),
@@ -59,8 +109,8 @@ final class Archive extends SQLiteOpenHelper {
     try (Cursor cursor =
         getReadableDatabase()
             .rawQuery(
-                "SELECT id, day, variant, created, revision, total, maximum, fields FROM sessions"
-                    + " ORDER BY revision DESC, id",
+                "SELECT id, day, variant, created, revision, total, maximum, fields, geometry"
+                    + " FROM sessions ORDER BY revision DESC, id",
                 null)) {
       while (cursor.moveToNext()) {
         try {
@@ -87,6 +137,9 @@ final class Archive extends SQLiteOpenHelper {
     JSONArray fields = new JSONArray();
     for (String v : t.scores.boxes) fields.put(v == null ? JSONObject.NULL : v);
     row.put("fields", fields.toString());
+    String geom = serializeGeometry(t.scores.geometry);
+    if (geom == null) row.putNull("geometry");
+    else row.put("geometry", geom);
     SQLiteDatabase db = getWritableDatabase();
     if (original.saved == 0) db.insertOrThrow("sessions", null, row);
     else if (db.update("sessions", row, "id=? AND revision=?", keys(original)) != 1)

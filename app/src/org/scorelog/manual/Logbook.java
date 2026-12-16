@@ -40,21 +40,28 @@ final class Logbook {
       this.scores = values.copy();
       if (variant != Variant.BR50 && scores.filled() > 0)
         throw new IllegalArgumentException("Geen vakken");
+      if (scores.geometry != null && scores.geometry.profile.variant != variant)
+        throw new IllegalArgumentException("Diagramprofiel past niet bij sessietype");
     }
 
     Turn update(Scores values, long now) {
       return new Turn(
           id, day, variant, firstSaved > 0 ? firstSaved : now, Math.max(now, saved + 1), values);
     }
+
+    boolean hasGeometry() {
+      return scores.geometry != null && scores.geometry.hasPoints();
+    }
   }
 
   /**
-   * A manual result and an independent transcription of optional boxes. Numbers stay decimal. A
-   * missing value is never treated as a scored zero.
+   * A manual result, optional BR50 box transcription, and optional 2D diagram coordinates. Numbers
+   * stay decimal. A missing value is never treated as a scored zero.
    */
   static final class Scores {
     String total, maximum;
     final String[] boxes = new String[CELLS];
+    TargetGeometry.GeometryData geometry;
 
     static String parse(String raw) {
       if (raw == null || raw.trim().isEmpty()) return null;
@@ -75,7 +82,7 @@ final class Logbook {
     }
 
     boolean empty() {
-      return total == null && filled() == 0;
+      return total == null && filled() == 0 && (geometry == null || !geometry.hasPoints());
     }
 
     String sum() {
@@ -93,6 +100,7 @@ final class Logbook {
       next.total = total;
       next.maximum = maximum;
       System.arraycopy(boxes, 0, next.boxes, 0, CELLS);
+      next.geometry = geometry == null ? null : geometry.copy();
       return next;
     }
   }

@@ -24,6 +24,7 @@ public final class MainActivity extends Activity {
   String anchorId;
   int period;
   private ScoreSheet form;
+  private DiagramSheet diagramForm;
   private boolean busy;
   private final ArrayDeque<Route> stack = new ArrayDeque<>();
   private Archive.Records records;
@@ -115,6 +116,7 @@ public final class MainActivity extends Activity {
   @Override
   protected void onDestroy() {
     if (form != null && form.isShowing()) form.dismiss();
+    if (diagramForm != null && diagramForm.isShowing()) diagramForm.dismiss();
     worker.execute(files::close);
     worker.shutdown();
     super.onDestroy();
@@ -201,9 +203,17 @@ public final class MainActivity extends Activity {
   }
 
   void scores(Turn t) {
-    if (busy || form != null && form.isShowing()) return;
+    if (busy || (form != null && form.isShowing()) || (diagramForm != null && diagramForm.isShowing()))
+      return;
     form = new ScoreSheet(this, t);
     form.show();
+  }
+
+  void diagram(Turn t) {
+    if (busy || (form != null && form.isShowing()) || (diagramForm != null && diagramForm.isShowing()))
+      return;
+    diagramForm = new DiagramSheet(this, t);
+    diagramForm.show();
   }
 
   boolean applyScores(Turn t, Scores next) {
@@ -216,6 +226,7 @@ public final class MainActivity extends Activity {
             && stored.saved == t.saved
             && BoxReport.same(stored.scores, next)) return true;
     }
+    boolean openedAsDiagram = next.geometry != null && next.geometry.hasPoints();
     write(
         () -> files.save(t, next),
         updated -> {
@@ -224,7 +235,11 @@ public final class MainActivity extends Activity {
           if (t.saved == 0) stack.push(new Route(Screen.DETAILS, t.id));
           Toast.makeText(this, "Sessie opgeslagen", Toast.LENGTH_SHORT).show();
         },
-        () -> scores(new Turn(t.id, t.day, t.variant, t.firstSaved, t.saved, next)));
+        () -> {
+          Turn retryTurn = new Turn(t.id, t.day, t.variant, t.firstSaved, t.saved, next);
+          if (openedAsDiagram) diagram(retryTurn);
+          else scores(retryTurn);
+        });
     return true;
   }
 
@@ -319,13 +334,31 @@ public final class MainActivity extends Activity {
     body.setGravity(Gravity.CENTER_VERTICAL);
     ui.line(body, ui.label("Nieuwe sessie", 30, INK, true));
     ui.gap(body, 6);
-    ui.line(body, ui.label("Neem je cijfers handmatig over.", 16, SUB, false));
-    ui.gap(body, 22);
-    ui.line(body, ui.primary("BR50 · 25 vakken", () -> scores(new Turn(Variant.BR50))));
+    ui.line(
+        body,
+        ui.label(
+            "Plaats (x, y)-punten op 2D-ringdiagrammen voor exacte scoring en clusteranalyse.",
+            15,
+            SUB,
+            false));
+    ui.gap(body, 20);
+    ui.line(body, ui.primary("BR50 · 2D-diagram (25 vakken)", () -> diagram(new Turn(Variant.BR50))));
     ui.gap(body, 10);
     ui.line(
-        body, ui.btn("ISSF · eindscore", PEN, PALE, TEAL, () -> scores(new Turn(Variant.ISSF))));
-    ui.gap(body, 18);
+        body,
+        ui.btn("ISSF · 2D-ringdiagram", PLUS, PALE, TEAL, () -> diagram(new Turn(Variant.ISSF))));
+    ui.gap(body, 14);
+    LinearLayout manualRow = ui.line(body, ui.row());
+    TextView brNum =
+        ui.flex(manualRow, ui.btn("BR50 cijfers", PEN, WHITE, SUB, () -> scores(new Turn(Variant.BR50))));
+    ui.ripple(brNum, WHITE, 12, LINE);
+    brNum.setTextSize(14);
+    ui.gap(manualRow, 8);
+    TextView issfNum =
+        ui.flex(manualRow, ui.btn("ISSF cijfers", PEN, WHITE, SUB, () -> scores(new Turn(Variant.ISSF))));
+    ui.ripple(issfNum, WHITE, 12, LINE);
+    issfNum.setTextSize(14);
+    ui.gap(body, 16);
     ui.line(body, ui.link("Evolutie", () -> go(Screen.CHART, null)));
     ui.line(p, ui.centered("Alleen op dit toestel", 14, SUB, false)).setMinHeight(ui.dp(48));
   }
@@ -355,10 +388,35 @@ public final class MainActivity extends Activity {
       ui.ripple(row, WHITE, 16, LINE);
       row.setFocusable(true);
       row.setOnClickListener(v -> openRecord(item.id));
-      ui.line(row, ui.label(item.variant.title(), 17, INK, true));
+      ui.line(
+          row,
+          ui.label(
+              item.hasGeometry() ? item.scores.geometry.profile.title : item.variant.title(),
+              17,
+              INK,
+              true));
       ui.line(row, ui.label(stamp(item), 14, SUB, false));
       ui.gap(row, 5);
       ui.line(row, ui.label(result.shortLabel(), 16, result.complete() ? TEAL : SUB, true));
+      if (item.hasGeometry()) {
+        ClusterAnalyzer.SheetAnalysis ca = ClusterAnalyzer.analyzeSheet(item.scores.geometry);
+        StringBuilder meta = new StringBuilder();
+        meta.append(ca.score.totalPoints).append(" punten");
+        if (ca.score.innerTenCount > 0) meta.append(" · ").append(ca.score.innerTenCount).append("X");
+        if (ca.overall.inclusive.hasSpread()) {
+          meta.append(" · ES ")
+              .append(TargetGeometry.formatFixed(ca.overall.inclusive.extremeSpreadCenterMm, 1))
+              .append(" mm");
+          meta.append(" · MR ")
+              .append(TargetGeometry.formatFixed(ca.overall.inclusive.meanRadiusMm, 1))
+              .append(" mm");
+        }
+        if (ca.overall.hasOutliers()) {
+          meta.append(" · ").append(ca.overall.outliers.size()).append(" uitschieter");
+        }
+        ui.gap(row, 3);
+        ui.line(row, ui.label(meta.toString(), 13, SUB, false));
+      }
       ui.gap(b, 9);
     }
     if (end < records.items.size()) {
@@ -373,24 +431,51 @@ public final class MainActivity extends Activity {
 
   private void summary(Turn t) {
     Ledger result = Ledger.stored(t);
+    ClusterAnalyzer.SheetAnalysis geomAnalysis =
+        t.hasGeometry() ? ClusterAnalyzer.analyzeSheet(t.scores.geometry) : null;
+
     LinearLayout p = page(), bar = ui.bar(p, "Sessieoverzicht", this::back);
     ui.add(bar, ui.link("Evolutie", () -> go(Screen.CHART, t.id)), WRAP, 48);
     LinearLayout b = ui.scroll(p);
-    ui.line(b, ui.title(t.variant.title()));
+    ui.line(
+        b,
+        ui.title(
+            t.hasGeometry() ? t.scores.geometry.profile.title : t.variant.title()));
     ui.line(b, ui.label(stamp(t), 14, SUB, false));
-    ui.gap(b, 16);
+    ui.gap(b, 14);
     LinearLayout card = ui.line(b, ui.col());
     ui.card(card, WHITE, 18, LINE);
     ui.pad(card, 17, 15, 15);
-    ui.line(card, ui.label(result.source.label, 17, INK, true));
+    ui.line(card, ui.label(result.sourceTitle(), 17, INK, true));
     if (result.total != null || result.page.filled > 0) {
-      ui.line(
-          card, ui.label(result.complete() ? result.amount() : result.subtotal(), 36, TEAL, true));
+      String bigScore = result.complete() ? result.amount() : result.subtotal();
+      if (geomAnalysis != null && geomAnalysis.score.innerTenCount > 0) {
+        bigScore = bigScore + " (" + geomAnalysis.score.innerTenCount + "X)";
+      }
+      ui.line(card, ui.label(bigScore, 34, TEAL, true));
       String max =
           result.maximum == null ? "maximum onbekend" : "max. " + Scores.local(result.maximum);
       ui.line(
           card,
           ui.label((result.complete() ? "Compleet" : "Onvolledig") + " · " + max, 15, SUB, false));
+    }
+    if (geomAnalysis != null) {
+      ui.gap(card, 6);
+      ui.line(
+          card,
+          ui.label(
+              geomAnalysis.geometry.edgeMode.label
+                  + " · Ø "
+                  + TargetGeometry.formatExact(geomAnalysis.geometry.pointDiameterMm)
+                  + " mm · "
+                  + geomAnalysis.score.totalPoints
+                  + " punten"
+                  + (geomAnalysis.score.edgeAffectedCount > 0
+                      ? " · " + geomAnalysis.score.edgeAffectedCount + " randcontact"
+                      : ""),
+              13,
+              SUB,
+              false));
     }
     if (result.boxes) {
       BoxReport report = new BoxReport(t);
@@ -406,15 +491,38 @@ public final class MainActivity extends Activity {
                 INK,
                 true));
       }
-      ui.gap(card, 10);
+      ui.gap(card, 8);
       ui.line(
           card,
           ui.label(report.filled + " / 25 ingevuld · " + report.open + " open", 15, SUB, false));
-      ui.gap(b, 6);
+    }
+
+    // Primary edit actions: 2D diagram + manual numbers
+    ui.gap(b, 10);
+    LinearLayout editRow = ui.line(b, ui.row());
+    ui.flex(
+        editRow,
+        ui.primary(
+            t.hasGeometry() ? "2D-diagram aanpassen" : "2D-diagram openen", () -> diagram(t)));
+    ui.gap(editRow, 8);
+    TextView numBtn =
+        ui.add(
+            editRow,
+            ui.btn("Cijfers", PEN, WHITE, TEAL, () -> scores(t)),
+            WRAP,
+            56);
+    ui.ripple(numBtn, WHITE, 14, LINE);
+
+    // Full 2D cluster analysis dashboard when coordinates exist
+    if (geomAnalysis != null) {
+      ClusterPanel.render(this, b, geomAnalysis);
+    }
+
+    if (result.boxes) {
+      ui.gap(b, 12);
+      BoxReport report = new BoxReport(t);
       BoxTable.show(this, b, t, report);
-    } else
-      ui.line(
-          b, ui.link(result.complete() ? "Score aanpassen" : "Score invullen", () -> scores(t)));
+    }
     ui.gap(b, 18);
     ui.line(b, ui.btn("Sessie verwijderen", BIN, 0, RED, () -> confirm(t)));
     homeLink(p);

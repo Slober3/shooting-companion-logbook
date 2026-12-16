@@ -10,6 +10,7 @@ import java.util.*;
 /** Read-only projection of committed totals. Only complete totals are compared. */
 final class Journal {
   static final class Item {
+    final Turn turn;
     final String id, family, key, kind;
     final Variant variant;
     final LocalDate day;
@@ -18,6 +19,7 @@ final class Journal {
     final BigDecimal value;
 
     Item(Turn t) {
+      turn = t;
       result = Ledger.stored(t);
       id = t.id;
       variant = t.variant;
@@ -25,7 +27,7 @@ final class Journal {
       first = t.firstSaved;
       value = result.total == null ? null : new BigDecimal(result.total);
       family = variant.name();
-      kind = "Handmatig";
+      kind = t.hasGeometry() ? "2D-diagram" : "Handmatig";
       // Keep an unknown denominator isolated, even if the resulting values happen to match.
       key =
           family

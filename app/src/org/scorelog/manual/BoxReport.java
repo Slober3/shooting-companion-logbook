@@ -52,8 +52,12 @@ final class BoxReport {
   }
 
   static boolean same(Scores a, Scores b) {
+    boolean sameGeom =
+        (a.geometry == null && b.geometry == null)
+            || (a.geometry != null && a.geometry.sameAs(b.geometry));
     return Objects.equals(a.total, b.total)
         && Objects.equals(a.maximum, b.maximum)
-        && Arrays.equals(a.boxes, b.boxes);
+        && Arrays.equals(a.boxes, b.boxes)
+        && sameGeom;
   }
 }

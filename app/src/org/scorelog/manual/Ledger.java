@@ -29,12 +29,14 @@ final class Ledger {
   }
 
   final boolean boxes;
+  final boolean hasGeometry;
   final Page page;
   final String maximum, total;
   final Source source;
 
   private Ledger(Variant variant, Scores input) {
     boxes = variant == Variant.BR50;
+    hasGeometry = input.geometry != null && input.geometry.hasPoints();
     page = new Page(input);
     if (!boxes && page.filled > 0) throw new IllegalArgumentException("Geen vakken");
     if (input.total != null) {
@@ -67,6 +69,14 @@ final class Ledger {
     return total != null;
   }
 
+  String sourceTitle() {
+    if (hasGeometry) {
+      if (complete()) return "2D-diagram · berekende eindscore";
+      if (source == Source.PARTIAL) return "2D-diagram · deelscore";
+    }
+    return source.label;
+  }
+
   String count() {
     return page.filled + "/" + CELLS + " vakken";
   }
@@ -80,7 +90,7 @@ final class Ledger {
   }
 
   String shortLabel() {
-    return source.label
+    return sourceTitle()
         + (complete() ? " " + amount() : source == Source.PARTIAL ? " " + subtotal() : "");
   }
 }

@@ -3,9 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}"
-BT="$ANDROID_HOME/build-tools/36.0.0"
+BT="${BUILD_TOOLS:-$ANDROID_HOME/build-tools/36.0.0}"
+if [[ ! -x "$BT/aapt2" ]]; then
+  BT=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+fi
 JAR="$ANDROID_HOME/platforms/android-36/android.jar"
-test -f "$JAR" && test -x "$BT/aapt2" || { echo 'Android SDK platform 36 + Build Tools 36.0.0 needed' >&2; exit 1; }
+test -f "$JAR" && test -x "$BT/aapt2" || { echo 'Android SDK platform 36 + Build Tools needed' >&2; exit 1; }
 umask 077
 mkdir -p build
 out=$(mktemp -d "$PWD/build/tmp.XXXXXXXX")
