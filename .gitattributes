@@ -1,9 +1,0 @@
-* text=auto eol=lf
-*.bat text eol=crlf
-*.jar binary
-*.png binary
-*.pgm binary
-*.ttf binary
-# Some third-party notices use seven equals signs below Markdown headings.
-apps/mobile/assets/native-notices.txt conflict-marker-size=128
-third_party/licenses/** conflict-marker-size=128
