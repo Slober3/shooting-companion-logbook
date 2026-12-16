@@ -1,8 +1,19 @@
 import 'common.dart';
+import 'journal/quick_add.dart';
+import 'journal/visit_actions.dart';
+import 'journal/visit_time.dart';
 import 'spec_fields.dart';
 import 'review.dart';
 import '../detection/analysis.dart';
 import '../detection/paper.dart';
+
+/// Keep saved checks and decisions, including those from previous versions,
+/// without surfacing automatic labels after the user has opted out.
+String journalStatus(Logbook book, Sheet card) {
+  if (book.photoAnalysisEnabled || card.work.photo == null || card.filed) return card.label;
+  if (card.active != null && !card.open) return 'Bevestigd';
+  return card.dirty && card.active != null ? 'Wijziging' : 'Open';
+}
 
 Future<void> reviewQueue(
   BuildContext context,
@@ -57,7 +68,7 @@ class _VisitScreenState extends State<VisitScreen> {
   Visit get v => widget.visit;
   Logbook get book => widget.book;
   bool busy = false;
-  late bool expand = widget.fresh;
+  bool expand = false;
   void save() {
     book.saveVisit(v);
   }
@@ -69,16 +80,29 @@ class _VisitScreenState extends State<VisitScreen> {
       firstDate: DateTime(1900),
       lastDate: DateTime(2200),
     );
-    if (result != null && mounted) {
-      v.date = result;
-      save();
+    if (result == null || !mounted || DateUtils.isSameDay(v.date, result)) return;
+    if (v.startedAt != null &&
+        (v.closed || book.forVisit(v.id).isNotEmpty) &&
+        !await confirm(
+          context,
+          'Datum wijzigen?',
+          'De tijden en onderbrekingen vervallen bij een andere datum. Je kunt ze daarna opnieuw invullen.',
+          'Datum wijzigen',
+        )) {
+      return;
     }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    v.changeDate(result);
+    save();
   }
 
   int placeVersion = 0;
   bool compact = true;
   Future<void> linkPhoto(Sheet src, List<Sheet> list, Sheet? prior) async {
-    final other = list.where((c) => c != src && c.job == null && c.work.photo != null).toList();
+    final other = list
+        .where((c) => c != src && c.job == null && !c.inspecting && c.work.photo != null)
+        .toList();
     if (other.isEmpty) return;
     if (prior != null && other.remove(prior)) other.insert(0, prior);
     final keep = await showModalBottomSheet<Sheet>(
@@ -96,9 +120,11 @@ class _VisitScreenState extends State<VisitScreen> {
             gap,
             for (final c in other)
               ListTile(
-                leading: Thumbnail(book, c.work.photo, size: 50),
+                leading: Thumbnail(book, c.work.photo, size: 50, turns: c.work.turns),
                 title: Text('Kaart ${list.indexOf(c) + 1} · ${c.work.spec.rule.name}'),
-                subtitle: Text(c == prior ? 'Kort na elkaar gefotografeerd' : c.label),
+                subtitle: Text(
+                  c == prior ? 'Kort na elkaar gefotografeerd' : journalStatus(book, c),
+                ),
                 onTap: () => Navigator.pop(ctx, c),
               ),
           ],
@@ -118,8 +144,8 @@ class _VisitScreenState extends State<VisitScreen> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                Thumbnail(book, keep.work.photo, size: 100),
-                Thumbnail(book, src.work.photo, size: 100),
+                Thumbnail(book, keep.work.photo, size: 100, turns: keep.work.turns),
+                Thumbnail(book, src.work.photo, size: 100, turns: src.work.turns),
               ],
             ),
             gap,
@@ -143,12 +169,17 @@ class _VisitScreenState extends State<VisitScreen> {
   }
 
   Widget tile(Sheet card, List<Sheet> list, int index, {required bool grid}) {
-    final proposal = suggestion(card);
-    final linked = possiblePair(card, list, book.data.photos);
+    final checks = book.photoAnalysisEnabled;
+    final proposal = checks ? suggestion(card) : null;
+    final linked = checks ? possiblePair(card, list, book.data.photos) : null;
     final date = captureTime(book.data.photos[card.work.photo]);
-    final warnings = photoWarnings(card);
+    final warnings = checks ? photoWarnings(card) : const <String>[];
     final link =
-        list.length > 1 && card.untouchedPhoto && card.photos.length == 1 && !card.inspecting;
+        list.length > 1 &&
+        card.untouchedPhoto &&
+        card.photos.length == 1 &&
+        !card.inspecting &&
+        list.any((c) => c != card && !c.inspecting && c.work.photo != null);
     final info = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -156,14 +187,26 @@ class _VisitScreenState extends State<VisitScreen> {
           'Kaart ${index + 1}',
           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
         ),
-        Text(
-          !card.work.spec.rule.known && proposal != null
-              ? 'Voorstel · ${proposal.name}'
-              : card.work.spec.title,
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
+        if (card.work.spec.rule.known || proposal != null || card.work.spec.meters != null)
+          Text(
+            !card.work.spec.rule.known && proposal != null
+                ? 'Voorstel · ${proposal.name}'
+                : !card.work.spec.rule.known
+                ? '${formatNumber(card.work.spec.meters!)} m'
+                : card.work.spec.title,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         const SizedBox(height: 5),
-        StatusLine(card),
+        if (checks || card.work.photo == null)
+          StatusLine(card)
+        else
+          Text(
+            journalStatus(book, card),
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.primary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
         if (card.active != null)
           Text(
             '${card.active!.outcome} · ${card.active!.method}',
@@ -188,7 +231,7 @@ class _VisitScreenState extends State<VisitScreen> {
     );
     return Panel(
       inset: 11,
-      tap: () => reviewQueue(context, book, v, start: card),
+      tap: () => showPage<bool>(context, ReviewScreen(book, card)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -225,9 +268,9 @@ class _VisitScreenState extends State<VisitScreen> {
     );
   }
 
-  final fieldsKey = GlobalKey();
   Future<void> fillCards(int count) async {
     if (busy) return;
+    busy = true;
     await protect(context, () async {
       await book.flush();
       if (!mounted ||
@@ -241,79 +284,26 @@ class _VisitScreenState extends State<VisitScreen> {
       }
       final changed = await book.completeDefaults(v);
       if (mounted) message(context, '${plural(changed.length)} aangevuld.');
-      for (final c in changed) {
-        await ProcessingQueue.of(book).schedule(c);
+      if (book.photoAnalysisEnabled) {
+        for (final c in changed) {
+          await ProcessingQueue.of(book).schedule(c);
+        }
       }
       if (mounted) setState(() => expand = false);
-    });
-  }
-
-  Future<void> showFields() async {
-    setState(() => expand = true);
-    await WidgetsBinding.instance.endOfFrame;
-    if (fieldsKey.currentContext != null) {
-      await Scrollable.ensureVisible(
-        fieldsKey.currentContext!,
-        alignment: 0.02,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOut,
-      );
-    }
-  }
-
-  Future<void> addManual([Revision? repeat]) async {
-    if (busy) return;
-    busy = true;
-    await protect(context, () async {
-      await book.flush();
-      final c = await book.addManual(v, repeat: repeat);
-      if (mounted) await reviewQueue(context, book, v, start: c);
     });
     busy = false;
   }
 
-  Future<void> options() async {
-    final action = await menu(context, 'Beurt', [
-      (
-        'close',
-        v.closed ? 'Beurt heropenen' : 'Beurt afsluiten',
-        v.closed ? Icons.lock_open : Icons.done_all,
-      ),
-      ('delete', 'Beurt verwijderen', Icons.delete_outline),
-    ]);
-    if (!mounted || action == null) return;
-    await protect(context, () async {
-      final cards = book.forVisit(v.id);
-      if (action == 'delete') {
-        final photos = {for (final c in cards) ...c.photos}.length;
-        if (!await confirm(
-          context,
-          'Hele beurt verwijderen?',
-          'Je verwijdert ${plural(cards.length)} en ${plural(photos, 'gekoppelde foto', 'gekoppelde foto’s')}. Gedeelde originelen blijven behouden.',
-          'Verwijderen',
-          danger: true,
-        )) {
-          return;
-        }
-        await book.delete(v);
-        if (mounted) Navigator.pop(context);
-      } else {
-        if (!v.closed &&
-            cards.any((c) => c.open) &&
-            !await confirm(
-              context,
-              'Er zijn open kaarten',
-              'De concepten blijven in de historiek beschikbaar.',
-              'Toch afsluiten',
-            )) {
-          return;
-        }
-        v.closed = !v.closed;
-        await book.saveVisit(v);
-        await book.flush();
-        if (mounted && v.closed) Navigator.pop(context);
-      }
-    });
+  Future<void> repeat(Revision previous) async {
+    if (busy) return;
+    busy = true;
+    await protect(
+      context,
+      () => withVisit(book, v, (visit) async {
+        if (mounted) await enterCard(context, book, visit, manual: true, repeat: previous);
+      }),
+    );
+    busy = false;
   }
 
   @override
@@ -324,13 +314,10 @@ class _VisitScreenState extends State<VisitScreen> {
       final open = list.where((c) => c.open).length;
       final n = list.where((c) => c.active != null).length;
       final fill = list.where((c) => book.completedDefaults(v, c) != null).length;
-      final noProfile = list
-          .where((c) => c.work.photo != null && c.active == null && !c.work.spec.rule.known)
-          .length;
       final last = list.reversed
           .map((e) => e.active)
           .whereType<Revision>()
-          .where((r) => r.work.manual)
+          .where((r) => r.work.manual && !r.work.perPoint && r.outcome.maximum != null)
           .firstOrNull;
       final locations = {
         for (final old in book.visits.toList().reversed)
@@ -338,22 +325,26 @@ class _VisitScreenState extends State<VisitScreen> {
       }.take(4);
       return Scaffold(
         appBar: AppBar(
-          title: Text(widget.fresh && list.isEmpty ? 'Nieuwe beurt' : v.title),
+          title: Text(
+            widget.fresh && list.isEmpty ? 'Nieuwe beurt' : v.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
           actions: [
             IconButton(
-              tooltip: 'Beurt beheren',
-              onPressed: options,
-              icon: const Icon(Icons.more_vert),
+              tooltip: 'Beurt verwijderen',
+              onPressed: () => removeVisit(context, book, v, popPage: true),
+              icon: const Icon(Icons.delete_outline),
             ),
           ],
         ),
-        bottomNavigationBar: list.isEmpty
+        bottomNavigationBar: open == 0
             ? null
             : ActionBar(
                 child: FilledButton.icon(
                   onPressed: () => reviewQueue(context, book, v),
-                  icon: Icon(open > 0 ? Icons.fact_check_outlined : Icons.visibility_outlined),
-                  label: Text(open > 0 ? '${plural(open)} controleren' : 'Kaarten bekijken'),
+                  icon: const Icon(Icons.fact_check_outlined),
+                  label: Text('${plural(open)} nakijken'),
                 ),
               ),
         body: SafeArea(
@@ -363,143 +354,34 @@ class _VisitScreenState extends State<VisitScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (v.closed) ...[
-                  Notice(
-                    '${fullDate(v.date)} ${v.date.year} · Afgesloten. Je kunt de kaarten blijven nakijken.',
-                    label: 'Heropenen',
-                    action: () {
-                      v.closed = false;
-                      save();
-                    },
-                  ),
-                  gap,
-                ],
-                if (!v.closed) ...[
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          list.isEmpty ? 'Kaarten toevoegen' : 'Kaarten verzamelen',
-                          style: heading,
-                        ),
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      onPressed: changeDate,
+                      icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                      label: Text(fmtDate(v.date, year: true)),
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(0, 48),
+                        padding: EdgeInsets.zero,
                       ),
-                      IconButton(
-                        tooltip: 'Datum kiezen',
-                        onPressed: changeDate,
-                        icon: const Icon(Icons.calendar_today_outlined),
-                      ),
-                    ],
-                  ),
-                  Text(
-                    '${fullDate(v.date)} ${v.date.year}',
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                  gap,
-                  PhotoActions(
-                    book,
-                    v,
-                    queued: ProcessingQueue.of(book).intake,
-                    after: () {
-                      if (book.forVisit(v.id).isNotEmpty) setState(() => expand = false);
-                    },
-                  ),
-                  smallGap,
-                  TextButton.icon(
-                    onPressed: () => addManual(),
-                    icon: const Icon(Icons.edit_note),
-                    label: const Text('Handmatig invoeren'),
-                  ),
-                  if (last != null)
-                    OutlinedButton.icon(
-                      onPressed: () => addManual(last),
-                      icon: const Icon(Icons.playlist_add),
-                      label: Text('Nog een kaart op ${last.outcome.maximum}'),
                     ),
-                  gap,
-                  if (list.isNotEmpty && !expand && fill > 0) ...[
-                    Notice(
-                      'Vul de ontbrekende gegevens van ${plural(fill)} in één keer aan.',
-                      action: () => fillCards(fill),
-                      label: 'Beurtgegevens toepassen',
-                    ),
-                    gap,
-                  ] else if (!expand && noProfile > 0) ...[
-                    Notice(
-                      '${plural(noProfile)} zonder kaarttype. Kies het hier voor de hele beurt.',
-                      action: showFields,
-                      label: 'Kaarttype kiezen',
-                    ),
-                    gap,
+                    CloseVisitButton(book, v),
                   ],
-                ],
-                if (list.isNotEmpty) ...[
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text('${plural(list.length)} · $n bevestigd', style: heading),
-                      ),
-                      if (list.any((c) => c.work.photo != null))
-                        IconButton(
-                          tooltip: compact ? 'Lijstweergave' : 'Fotorooster',
-                          onPressed: () => setState(() => compact = !compact),
-                          icon: Icon(compact ? Icons.view_list_outlined : Icons.grid_view_rounded),
-                        ),
-                    ],
-                  ),
-                  smallGap,
-                  LayoutBuilder(
-                    builder: (ctx, box) {
-                      final grid =
-                          compact &&
-                          list.any((c) => c.work.photo != null) &&
-                          MediaQuery.textScalerOf(ctx).scale(1) <= 1.25 &&
-                          box.maxWidth >= 300;
-                      final columns = !grid
-                          ? 1
-                          : box.maxWidth > 680
-                          ? 4
-                          : box.maxWidth > 490
-                          ? 3
-                          : 2;
-                      return Wrap(
-                        spacing: 10,
-                        runSpacing: 10,
-                        children: [
-                          for (final (i, c) in list.indexed)
-                            SizedBox(
-                              width: (box.maxWidth - (columns - 1) * 10) / columns,
-                              child: tile(c, list, i, grid: grid),
-                            ),
-                        ],
-                      );
-                    },
-                  ),
-                  gap,
-                ],
+                ),
+                if (!v.closed) ...[smallGap, QuickAdd(book, v)],
+                VisitTime(book, v),
+                if (book.error != null) ...[smallGap, SaveStatus(book)],
+                smallGap,
                 ListTile(
-                  key: fieldsKey,
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Gegevens van de beurt', style: heading),
-                  subtitle: expand
-                      ? null
-                      : Text('${fmtDate(v.date, year: true)} · ${v.defaults.title}'),
+                  title: Text(expand ? 'Beurtgegevens' : 'Gegevens en notities'),
+                  subtitle: !expand && v.defaults.rule.known ? Text(v.defaults.title) : null,
                   trailing: Icon(expand ? Icons.expand_less : Icons.expand_more),
                   onTap: () => setState(() => expand = !expand),
                 ),
                 if (expand) ...[
-                  if (list.isNotEmpty) ...[
-                    const Text(
-                      'Deze keuzes gelden voor nieuwe kaarten. Lege velden op eerdere foto’s kun je hieronder aanvullen.',
-                    ),
-                    gap,
-                  ],
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(fmtDate(v.date, year: true)),
-                    leading: const Icon(Icons.event),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: changeDate,
-                  ),
                   Field(
                     'Locatie',
                     v.place,
@@ -549,28 +431,73 @@ class _VisitScreenState extends State<VisitScreen> {
                   ),
                   gap,
                 ],
-                SaveStatus(book),
-                gap,
-                if (list.isNotEmpty && !v.closed)
-                  OutlinedButton.icon(
-                    onPressed: () => protect(context, () async {
-                      if (open > 0 &&
-                          !await confirm(
-                            context,
-                            'Beurt afsluiten?',
-                            'Er blijven $open open kaarten in de historiek.',
-                            'Afsluiten',
-                          )) {
-                        return;
-                      }
-                      v.closed = true;
-                      await book.saveVisit(v);
-                      await book.flush();
-                      if (context.mounted) Navigator.pop(context);
-                    }),
-                    icon: const Icon(Icons.done_all),
-                    label: const Text('Beurt afsluiten'),
+                if (!v.closed && fill > 0 && !expand)
+                  TextButton.icon(
+                    onPressed: () => fillCards(fill),
+                    icon: const Icon(Icons.playlist_add_check),
+                    label: Text('Gegevens toepassen op ${plural(fill)}'),
                   ),
+                if (!v.closed && !expand && last != null)
+                  TextButton.icon(
+                    onPressed: () => repeat(last),
+                    icon: const Icon(Icons.playlist_add),
+                    label: Text('Zelfde invoer op ${last.outcome.maximum}'),
+                  ),
+                if (list.isEmpty && !expand)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    child: Text(
+                      v.closed
+                          ? 'Geen kaarten'
+                          : 'Voeg een kaart toe. Alle andere gegevens zijn optioneel.',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                if (list.isNotEmpty) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text('${plural(list.length)} · $n bevestigd', style: heading),
+                      ),
+                      if (list.any((c) => c.work.photo != null))
+                        IconButton(
+                          tooltip: compact ? 'Lijstweergave' : 'Fotorooster',
+                          onPressed: () => setState(() => compact = !compact),
+                          icon: Icon(compact ? Icons.view_list_outlined : Icons.grid_view_rounded),
+                        ),
+                    ],
+                  ),
+                  smallGap,
+                  LayoutBuilder(
+                    builder: (ctx, box) {
+                      final grid =
+                          compact &&
+                          list.any((c) => c.work.photo != null) &&
+                          MediaQuery.textScalerOf(ctx).scale(1) <= 1.25 &&
+                          box.maxWidth >= 300;
+                      final columns = !grid
+                          ? 1
+                          : box.maxWidth > 680
+                          ? 4
+                          : box.maxWidth > 490
+                          ? 3
+                          : 2;
+                      return Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          for (final (i, c) in list.indexed)
+                            SizedBox(
+                              width: (box.maxWidth - (columns - 1) * 10) / columns,
+                              child: tile(c, list, i, grid: grid),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                  gap,
+                ],
               ],
             ),
           ),

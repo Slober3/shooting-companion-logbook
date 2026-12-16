@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 import 'package:shooting_companion_domain/domain.dart';
 
+import '../detection/partial.dart' show validCircleAlignment;
 import 'profile.dart';
 export 'profile.dart';
 
@@ -17,36 +18,120 @@ class Visit {
     this.place = '',
     this.notes = '',
     Spec? defaults,
-    this.closed = false,
+    this._closed = false,
     String? created,
   }) : id = id ?? newId(),
-       date = DateTime.parse(dayKey(date ?? DateTime.now())),
+       _date = DateTime.parse(dayKey(date ?? DateTime.now())),
        defaults = defaults ?? Spec(),
        created = created ?? now();
   final String id, created;
-  DateTime date;
+  DateTime _date;
   String place, notes;
-  bool closed;
+  bool _closed;
+  DateTime? _startedAt, _endedAt;
+  Duration _pause = Duration.zero;
   Spec defaults;
   String get title => place.trim().isEmpty ? 'Vrije beurt' : place.trim();
+  DateTime get date => _date;
+  set date(DateTime value) => changeDate(value);
+  bool get closed => _closed;
+  set closed(bool value) => setClosedAt(value, DateTime.now());
+  DateTime? get startedAt => _startedAt;
+  DateTime? get endedAt => _endedAt;
+  Duration get pauseDuration => _pause;
+
+  Duration? durationAt(DateTime at) {
+    final start = _startedAt;
+    if (start == null) return null;
+    final elapsed = (_endedAt ?? at).difference(start) - _pause;
+    return elapsed.isNegative ? Duration.zero : elapsed;
+  }
+
+  // A backdated entry has no known start time. Never use its creation time.
+  void changeDate(DateTime value) {
+    final next = DateTime(value.year, value.month, value.day);
+    if (next == _date) return;
+    _date = next;
+    setTimes(null, null);
+  }
+
+  /// A manual correction replaces the whole interval including prior breaks.
+  /// Removing timestamps leaves the administrative status unchanged.
+  void setTimes(DateTime? start, DateTime? end) {
+    final from = start?.toLocal();
+    final until = from == null ? null : end?.toLocal();
+    if (from != null) {
+      if (until != null && until.isBefore(from)) {
+        throw const FormatException('De eindtijd ligt voor de begintijd.');
+      }
+      _date = DateTime(from.year, from.month, from.day);
+      _closed = until != null;
+    }
+    _startedAt = from;
+    _endedAt = until;
+    _pause = Duration.zero;
+  }
+
+  void setClosedAt(bool value, DateTime at) {
+    if (value == _closed) return;
+    _closed = value;
+    final start = _startedAt;
+    if (start == null) return;
+    if (value) {
+      // Protect the saved interval if the system clock moved backwards.
+      final earliest = start.add(_pause);
+      _endedAt = at.isBefore(earliest) ? earliest : at.toLocal();
+    } else {
+      final gap = at.difference(_endedAt!);
+      if (gap > Duration.zero) _pause += gap;
+      _endedAt = null;
+    }
+  }
+
+  void restoreTiming(Visit original) {
+    _date = original.date;
+    _closed = original.closed;
+    _startedAt = original.startedAt;
+    _endedAt = original.endedAt;
+    _pause = original.pauseDuration;
+  }
+
   Json json() => {
     'id': id,
     'date': dayKey(date),
     'place': place,
     'notes': notes,
     'closed': closed,
+    if (_startedAt != null) 'startedAt': _startedAt!.toUtc().toIso8601String(),
+    if (_endedAt != null) 'endedAt': _endedAt!.toUtc().toIso8601String(),
+    if (_pause != Duration.zero) 'pauseUs': _pause.inMicroseconds,
     'defaults': defaults.json(),
     'created': created,
   };
-  factory Visit.read(Json j) => Visit(
-    id: j['id'],
-    date: DateTime.parse(j['date']),
-    place: j['place'],
-    notes: j['notes'],
-    closed: j['closed'],
-    created: j['created'],
-    defaults: Spec.read(object(j['defaults'])),
-  );
+  factory Visit.read(Json j) {
+    final visit = Visit(
+      id: j['id'],
+      date: DateTime.parse(j['date']),
+      place: j['place'],
+      notes: j['notes'],
+      closed: j['closed'],
+      created: j['created'],
+      defaults: Spec.read(object(j['defaults'])),
+    );
+    DateTime? time(String key) => j[key] == null ? null : DateTime.parse(j[key]).toLocal();
+    final start = time('startedAt'), end = time('endedAt');
+    final pause = Duration(microseconds: j['pauseUs'] ?? 0);
+    if (pause.isNegative ||
+        (start == null && (end != null || pause != Duration.zero)) ||
+        (start != null && visit.closed != (end != null)) ||
+        (start != null && end != null && end.difference(start) < pause)) {
+      throw const FormatException('De tijdregistratie van een beurt is ongeldig.');
+    }
+    return visit
+      .._startedAt = start
+      .._endedAt = end
+      .._pause = pause;
+  }
 }
 
 class Photo {
@@ -163,15 +248,16 @@ class Mark {
 
 class Outcome {
   const Outcome(this.total, this.maximum, this.count, this.x);
-  final int total, maximum;
-  final int? count, x;
-  double get percent => 100 * total / maximum;
-  void validate({bool br = false}) {
-    if (maximum <= 0 ||
-        maximum > 10000000 ||
-        total < 0 ||
-        total > maximum ||
-        (br && maximum != 250)) {
+  final int total;
+  final int? maximum, count, x;
+  double? get percent => maximum == null ? null : 100 * total / maximum!;
+  void validate({bool br = false, bool allowUnknownMaximum = false}) {
+    final limit = maximum;
+    if (total < 0 ||
+        total > 10000000 ||
+        (limit == null && !allowUnknownMaximum) ||
+        (limit != null && (limit <= 0 || limit > 10000000 || total > limit)) ||
+        (br && limit != 250)) {
       throw FormatException(
         br ? 'BR50 heeft een maximum van 250.' : 'Controleer score en maximum.',
       );
@@ -185,9 +271,20 @@ class Outcome {
   }
 
   Json json() => {'score': total, 'max': maximum, 'n': count, 'x': x};
-  factory Outcome.read(Json j) => Outcome(j['score'], j['max'], j['n'], j['x']);
+  factory Outcome.read(Json j, {bool br = false, bool allowUnknownMaximum = false}) {
+    // Missing keys are damaged data. An explicit null is legal only for a
+    // manual total whose maximum is neither specified nor inferable.
+    if (!j.containsKey('max') ||
+        j['score'] is! int ||
+        ['max', 'n', 'x'].any((k) => j[k] != null && j[k] is! int)) {
+      throw const FormatException('Het opgeslagen resultaat is ongeldig.');
+    }
+    return Outcome(j['score'], j['max'], j['n'], j['x'])
+      ..validate(br: br, allowUnknownMaximum: allowUnknownMaximum);
+  }
+
   @override
-  String toString() => '$total/$maximum';
+  String toString() => maximum == null ? '$total' : '$total/$maximum';
 }
 
 class Work {
@@ -198,6 +295,9 @@ class Work {
     this.anchor,
     this.trial,
     this.manual = false,
+    this.perPoint = false,
+    this.photoAspect,
+    List<String>? entries,
     this.turns = 0,
     this.status = PhotoState.absent,
     this.total = '',
@@ -207,7 +307,8 @@ class Work {
     this.note = '',
     List<Mark>? marks,
     List<Json>? log,
-  }) : marks = marks ?? [],
+  }) : entries = entries ?? [],
+       marks = marks ?? [],
        log = log ?? [];
   Spec spec;
   int turns;
@@ -217,7 +318,38 @@ class Work {
   List<Mark> marks;
   List<Json> log;
   bool manual;
+  bool perPoint;
+  double? photoAspect;
+  final List<String> entries;
+  Outcome? get pointResult {
+    if (entries.isEmpty || spec.rule.isBr && entries.length != 25) return null;
+    var sum = 0, xs = 0;
+    for (final entry in entries) {
+      if (entry == 'X') {
+        xs++;
+        sum += 10;
+      } else {
+        final value = int.tryParse(entry);
+        if (value == null || value < 0 || value > 10) return null;
+        sum += value;
+      }
+    }
+    return Outcome(sum, entries.length * 10, entries.length, xs);
+  }
+
   String total, maximum, count, x, note;
+  // Only actual counts may supply a default. An expected count is a reminder.
+  int? get inferredMaximum {
+    if (spec.rule.isBr) return 250;
+    if (spec.rule.key.startsWith('eigen/')) return null;
+    final n = int.tryParse(count.trim(), radix: 10);
+    return n == null || n < 1 || n > 1000000 ? null : n * 10;
+  }
+
+  bool get allowsUnknownMaximum =>
+      manual && !perPoint && maximum.trim().isEmpty && inferredMaximum == null;
+
+  bool get partial => anchor?['method'] == 'cirkel';
   bool get aligned {
     if (photo == null) return anchor == null;
     final a = anchor, t = spec.rule.target;
@@ -228,6 +360,7 @@ class Work {
         a['rule'] != spec.rule.version) {
       return false;
     }
+    if (partial) return validCircleAlignment(spec.rule, a);
     final m = a['matrix'], corners = a['corners'];
     if (m is! List ||
         m.length != 9 ||
@@ -272,6 +405,7 @@ class Work {
   void setPhoto(String hash) {
     if (photo == hash) return;
     photo = hash;
+    photoAspect = null;
     turns = 0;
     resetPositions();
     if (reference == hash) reference = null;
@@ -280,6 +414,7 @@ class Work {
   void rotate(int steps) {
     if (photo == null || steps % 4 == 0) return;
     turns = (turns + steps) % 4;
+    if (steps.isOdd && photoAspect != null) photoAspect = 1 / photoAspect!;
     resetPositions();
     record('gedraaid · ${turns * 90}°');
   }
@@ -311,6 +446,9 @@ class Work {
     'status': status.name,
     'marks': marks.map((m) => m.json()).toList(),
     'manual': manual,
+    if (perPoint) 'perPoint': true,
+    if (photoAspect != null) 'photoAspect': photoAspect,
+    if (entries.isNotEmpty) 'entries': entries,
     'total': total,
     'max': maximum,
     'count': count,
@@ -325,6 +463,9 @@ class Work {
     anchor: j['anchor'] == null ? null : object(j['anchor']),
     trial: j['trial'],
     manual: j['manual'],
+    perPoint: j['perPoint'] ?? false,
+    photoAspect: (j['photoAspect'] as num?)?.toDouble(),
+    entries: List<String>.from(j['entries'] ?? const []),
     turns: j['turns'] ?? 0,
     status: PhotoState.values.byName(j['status']),
     marks: rows(j['marks'], Mark.read),
@@ -377,21 +518,26 @@ class Attempt {
     'failure': failure,
     'previous': previous,
   };
-  factory Attempt.read(Json j) => Attempt(
-    id: j['id'],
-    at: j['at'],
-    photo: j['photo'],
-    spec: Spec.read(object(j['spec'])),
-    elapsed: j['elapsed'],
-    engine: j['engine'],
-    issues: List<String>.from(j['issues']),
-    marks: rows(j['marks'], Mark.read),
-    anchor: j['anchor'] == null ? null : object(j['anchor']),
-    proposal: j['outcome'] == null ? null : Outcome.read(object(j['outcome'])),
-    failure: j['failure'],
-    evidence: object(j['evidence']),
-    previous: j['previous'] == null ? null : object(j['previous']),
-  );
+  factory Attempt.read(Json j) {
+    final spec = Spec.read(object(j['spec']));
+    return Attempt(
+      id: j['id'],
+      at: j['at'],
+      photo: j['photo'],
+      spec: spec,
+      elapsed: j['elapsed'],
+      engine: j['engine'],
+      issues: List<String>.from(j['issues']),
+      marks: rows(j['marks'], Mark.read),
+      anchor: j['anchor'] == null ? null : object(j['anchor']),
+      proposal: j['outcome'] == null
+          ? null
+          : Outcome.read(object(j['outcome']), br: spec.rule.isBr),
+      failure: j['failure'],
+      evidence: object(j['evidence']),
+      previous: j['previous'] == null ? null : object(j['previous']),
+    );
+  }
 }
 
 class Revision {
@@ -399,26 +545,69 @@ class Revision {
   final String id, at;
   final Work work;
   final Outcome outcome;
-  String get method => work.manual
+  String get method => work.manual && work.perPoint
+      ? 'Per punt'
+      : work.manual
       ? 'Handmatig'
       : work.trial != null
       ? 'Fotocontrole'
       : 'Aangeduid';
   String? get cohort {
-    if (work.spec.cohort == null) return null;
+    final limit = outcome.maximum;
+    if (limit == null || !work.manual && work.partial) return null;
+    if (!work.manual && work.spec.centreOnly && work.spec.meters != null && work.spec.measurable) {
+      return jsonEncode([
+        'middelpunt-v1',
+        work.spec.rule.version,
+        work.spec.meters,
+        work.spec.discipline.trim().toLowerCase(),
+        work.spec.measure.trim().toLowerCase(),
+      ]);
+    }
+    final spec = work.spec;
+    final standard =
+        work.manual && spec.measure.trim().isEmpty && spec.rule.known && spec.meters != null;
+    final profile = standard ? null : spec.cohort;
+    if (!standard && profile == null) return null;
     final unit = work.spec.rule.isBr
         ? 'vast 250'
         : outcome.count != null
-        ? (outcome.maximum / outcome.count!).toStringAsFixed(6)
+        ? (limit / outcome.count!).toStringAsFixed(6)
         : work.spec.measurable
         ? '10.000000'
         : null;
-    return unit == null ? null : jsonEncode([work.spec.cohort, unit]);
+    if (unit == null) return null;
+    // A recorded total does not imply a particular measurement rule.
+    if (standard) {
+      return jsonEncode([
+        'handmatig-v1',
+        spec.rule.version,
+        spec.meters,
+        spec.discipline.trim().toLowerCase(),
+        unit,
+      ]);
+    }
+    return jsonEncode([profile, unit]);
   }
 
   Json json() => {'id': id, 'at': at, 'work': work.json(), 'outcome': outcome.json()};
-  factory Revision.read(Json j) =>
-      Revision(j['id'], j['at'], Work.read(object(j['work'])), Outcome.read(object(j['outcome'])));
+  factory Revision.read(Json j) {
+    final work = Work.read(object(j['work']));
+    final result = Outcome.read(
+      object(j['outcome']),
+      br: work.spec.rule.isBr,
+      allowUnknownMaximum: work.allowsUnknownMaximum,
+    );
+    bool matches(String raw, int? saved) =>
+        saved == null ? raw.trim().isEmpty : int.tryParse(raw.trim(), radix: 10) == saved;
+    if (result.maximum == null &&
+        (!matches(work.total, result.total) ||
+            !matches(work.count, result.count) ||
+            !matches(work.x, result.x))) {
+      throw const FormatException('Het losse resultaat komt niet overeen met de invoer.');
+    }
+    return Revision(j['id'], j['at'], work, result);
+  }
 }
 
 class Sheet {
@@ -474,6 +663,7 @@ class Sheet {
       work.photo != null &&
       work.anchor == null &&
       work.marks.isEmpty &&
+      work.entries.isEmpty &&
       attempts.isEmpty &&
       work.note.isEmpty &&
       !work.manual &&
@@ -487,7 +677,12 @@ class Sheet {
   bool get canFileTogether =>
       !filed && !inspecting && untouchedPhoto && work.trial == null && work.reference == null;
   bool get canReopenTogether =>
-      filed && !inspecting && job == null && active == null && work.photo != null;
+      filed &&
+      work.marks.isEmpty &&
+      !inspecting &&
+      job == null &&
+      active == null &&
+      work.photo != null;
   Revision? get active => revisions.lastOrNull;
   bool get open =>
       !filed &&
@@ -501,7 +696,9 @@ class Sheet {
       : inspecting
       ? 'Fotocontrole'
       : filed
-      ? 'Alleen foto'
+      ? work.marks.isNotEmpty
+            ? 'Punten bewaard'
+            : 'Alleen foto'
       : work.unresolved
       ? 'Onbeslist'
       : work.status == PhotoState.blocked

@@ -1,43 +1,33 @@
 # Shooting Companion Logboek
 
-Een Nederlandstalig Android-logboek voor papieren sportkaarten. Verzamel eerst je foto's. Kijk ze later per kaart na, voer een bekend resultaat in of bewaar de foto zonder score. Je hebt geen internetverbinding of account nodig.
+Een Nederlandstalig logboek voor papieren sportkaarten op Android 13 en hoger. Gegevens en foto's blijven lokaal. De app werkt zonder account of internet.
 
-**0.1.0 · testversie voor Android 13 en hoger, ARM64.** De app heet op je telefoon **SC Logboek**. Ze heeft een eigen opslag en pakketnaam `app.shootingcompanion.logbook`. Eerdere versies van Shooting Companion kunnen blijven staan.
+**[Download 0.2.0 voor ARM64](https://github.com/Slober3/shooting-companion-logbook/releases/tag/v0.2.0-alpha.2)** · [Handleiding](docs/GEBRUIK.md) · [Testverslag](docs/VALIDATIE.md) · [Schermen](WIREFRAMES.md)
 
-[Installatiebestand en controlehash](https://github.com/Slober3/shooting-companion-logbook/releases/tag/v0.1.0-alpha.1) · [Korte handleiding](docs/GEBRUIK.md) · [Testverslag en beperkingen](docs/VALIDATIE.md)
+![Vijf schermen van SC Logboek met fictieve gegevens](docs/screenshots/overzicht.png)
 
-![Vijf Android-schermen met de stappen van logboek tot analyse](docs/screenshots/overzicht.png)
+## In één tik beginnen
 
-[Bekijk de schermen en het detail van een kaart](WIREFRAMES.md) · [Volledige afbeelding](docs/screenshots/overzicht.png)
+- **Aanduiden** opent de kaart. Tik op een vrije plek, sleep een punt of houd het vast om het aan te passen. Je kunt inzoomen en de markeringen groter maken.
+- **Score** opent een toetsenblok. Tik de waarden aan of kies **Totaal** voor één getal. Het aantal groeit mee met je invoer. **Volgende** bewaart de kaart en opent een nieuwe in dezelfde beurt.
+- **Camera** heeft een optioneel kader voor het hele papier of een uitsnede. Maak meerdere opnamen en kies daarna Klaar. **Foto’s** biedt meervoudige selectie.
+- **Beurt afsluiten** bewaart ook open kaarten. De nettoduur telt geen tijd tussen afsluiten en heropenen. Voor invoer achteraf kun je de tijden aanpassen of leeg laten.
 
-## Wat je kunt doen
+De eerste tekening is ISSF Precision. De kaartkeuze zegt niets over het materiaal. Onder Instellingen kun je de standaardkaart en afstand aanpassen. De afstand is ook vrij in te voeren. Het logboek vraagt geen verplichte stand, discipline, materiaal of meetprofiel.
 
-- Maak een beurt met alleen een datum. Voeg foto's toe via de systeemcamera of de galerij. Je kunt meerdere kaarten kiezen en onderbreken. De open controles blijven in je logboek staan.
-- Haal bestaande foto's uit een ZIP. Bekijk de voorgestelde opnamedagen, sla duplicaten over en koppel twee opnamen desgewenst aan dezelfde kaart.
-- Filter de open kaarten per datum of afdruk. Bewaar een hele selectie als losse foto’s of controleer ze op volgorde. Je kunt de selectie later weer openen.
-- Bewaar een handmatige score, met of zonder foto. Je kunt later een correctie bevestigen. De vorige versie blijft zichtbaar in de kaartgeschiedenis.
-- Zoek in Historiek en exporteer de selectie als CSV. Vergelijk alleen passende kaarten, bekijk hoeveel je corrigeerde en vind de foto's met een kwaliteitsmelding terug.
-- Maak zelf een volledige, versleutelde `.sclog`-back-up met de originele foto's. Herstel vervangt het logboek na controle en bevestiging. Bewaar je wachtwoord apart. Maak een kopie buiten de app voordat je de app verwijdert.
+## Werken met foto's
 
-<p>
-  <img src="docs/screenshots/kaartkeuze.png" width="228" alt="Een voorstel voor het kaarttype bij een onbekend scoreprofiel">
-  <img src="docs/screenshots/controle-donker.png" width="228" alt="Een voorstel controleren vóór bevestiging">
-  <img src="docs/screenshots/vakdetail.png" width="228" alt="Detail van één BR50-vak en de beschikbare correcties">
-</p>
+Tik meteen op een foto voor losse posities. Zonder schaal kun je de punten bewaren en de groepering bekijken in verhouding tot de fotobreedte. Een uitgelijnde foto of tekening gebruikt de gekozen kaartgeometrie. De lokale middelpuntregel is beschikbaar zonder kaliberkeuze. Alle berekende scores blijven indicatief. BR50 telt de laagste bevestigde waarde per wedstrijdvak en kent geen strafpunten toe.
 
-## Wat de proefstand betekent
+Automatische fotovoorstellen staan standaard uit. Er is geen onafhankelijke nauwkeurigheidsmeting op echte kaarten. Ook na inschakelen blijft Rapid Fire bij een deelfoto volledig handmatig. De app leidt geen kaliber af uit papier.
 
-De app kan het **drukwerk** van een kaart voorstellen en een melding geven over de fotokwaliteit. Het scoreprofiel blijft een eigen keuze. Alle invoer uit een foto-ZIP begint gemengd of onbekend. Je kunt verder zonder berekende score.
-
-De experimentele scorevoorstellen staan standaard uit. Ze zijn beperkt tot de ingebouwde profielen ISSF Precision, ISSF Rapid Fire en WRABF BR50 met een expliciete keuze voor .22 LR. Ieder voorstel vraagt controle. Een verwacht aantal verandert de markeringen nooit. Scores zijn indicatief. Op BR50 telt de laagste bevestigde waarde per wedstrijdvak, zonder strafpunten.
-
-Er is nog geen onafhankelijke nauwkeurigheidsmeting op echte kaarten en er zijn geen prestaties op een fysieke telefoon aangetoond. Gebruik voor belangrijke resultaten je eigen gecontroleerde registratie. Import uit oudere appback-ups en PDF-export zijn uitgesteld.
+**Historiek** zoekt en filtert resultaten. CSV bevat één regel per bevestigd kaartresultaat. Alleen de versleutelde back-up bevat het volledige logboek met originelen, concepten en eerdere resultaten. Bewaar een kopie buiten de app voordat je een update installeert. Verwijderen van de app wist de lokale gegevens.
 
 ## Voor ontwikkelaars
 
-[Opzet en herkomst](REBUILD-PLAN.md) · [Schermen](WIREFRAMES.md) · [Acceptatiecriteria](ACCEPTANCE.md) · [Overdracht](OVERDRACHT-ASTRA-6.3-PERSISTENT.md) · [Voortgang](HANDOFF.md)
+[Architectuur](REBUILD-PLAN.md) · [Schermen](WIREFRAMES.md) · [Acceptatiecriteria](ACCEPTANCE.md) · [Overdracht](OVERDRACHT-ASTRA-6.3-PERSISTENT.md) · [Voortgang](HANDOFF.md)
 
-De interface, opslag, rapportage en back-up staan in [apps/mobile](apps/mobile). Zelfstandige Dart-pakketten staan in [packages](packages), de lokale C++-module in [native/vision_core](native/vision_core). De app gebruikt Flutter 3.50.3 met Dart 3.14.3, Drift 2.36.0, SQLite, image_picker 1.2.4 en de Android-SDK van OpenCV 4.14.0. Dependencies zijn vastgezet in de lockbestanden.
+De interface, opslag, rapportage en back-up staan in [apps/mobile](apps/mobile). Zelfstandige Dart-pakketten staan in [packages](packages), de lokale C++-module in [native/vision_core](native/vision_core). De app gebruikt Flutter 3.50.3 met Dart 3.14.3, Drift 2.36.0, SQLite, image_picker 1.2.4, CameraX 1.7.0 en de Android-SDK van OpenCV 4.14.0. Afhankelijkheden zijn vastgezet in de lockbestanden en de Android-bouwconfiguratie.
 
 ### Lokale bouw op Windows
 
@@ -69,7 +59,7 @@ Exporteer zonder verdere wijzigingen een nieuwe volledige back-up met hetzelfde 
 
 ### ARM64 voor een eigen installatie
 
-Gebruik een korte neutrale bouwmap buiten de gebruikersmap voor een gedeelde APK. Flutter kan het pad van zijn gegenereerde pluginbestand opnemen in de programmabibliotheek. De controle hieronder weigert een pad naar je eigen gebruikersmap. De Android-app opent de systeemcamera via [de Android-fotoactie](https://developer.android.com/privacy-and-security/minimize-permission-requests) en vraagt zelf geen rechtstreekse cameratoegang.
+Gebruik een korte neutrale bouwmap buiten de gebruikersmap voor een gedeelde APK. Flutter kan het pad van zijn gegenereerde pluginbestand opnemen in de programmabibliotheek. De controle hieronder weigert een pad naar je eigen gebruikersmap. Bij de eerste tik op Camera vraagt de app om cameratoegang voor een documentkader. Galerij en handmatige registratie blijven zonder die toestemming werken.
 
 Bewaar een eigen ondertekeningssleutel en een Java-propertiesbestand met `storeFile`, `storePassword`, `keyAlias` en `keyPassword` buiten de projectmap. Gebruik voor `storeFile` het absolute pad met gewone schuine strepen. Laat `LOGBOOK_SIGNING_PROPERTIES` naar het propertiesbestand wijzen. Een eigen sleutel kan de gepubliceerde installatie niet bijwerken.
 

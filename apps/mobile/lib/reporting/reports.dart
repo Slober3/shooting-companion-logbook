@@ -28,6 +28,21 @@ class Entry {
   // belong to its own profile, with the current visit date.
   Work get result => active?.work ?? card.work;
   Spec get spec => result.spec;
+  String? get comparisonNote {
+    final r = active;
+    if (r == null) return 'Posities zonder score';
+    if (r.cohort != null) return null;
+    if (r.outcome.maximum == null) return 'Geen percentage zonder maximum';
+    if (!result.manual && result.partial) return 'Deelfoto · buiten het verloop';
+    if (spec.measure == Spec.mixed) return 'Gemengd · buiten het verloop';
+    final missing = [
+      if (!spec.rule.known) 'kaarttype',
+      if (spec.meters == null) 'afstand',
+      if (spec.rule.known && !spec.measurable && r.outcome.count == null) 'aantal',
+    ];
+    return missing.isEmpty ? 'Aparte telregel' : 'Voor verloop nog ${missing.join(' en ')} nodig';
+  }
+
   String get title => 'Kaart $number · ${spec.title}';
   String value(Facet f) => switch (f) {
     Facet.place => visit.place.trim(),
@@ -121,6 +136,24 @@ class History {
   final visits = <(Visit, List<Sheet>)>[];
   final options = {for (final f in Facet.values) f: <String>{}};
   final entries = <Entry>[], confirmed = <Entry>[];
+
+  // Visits are already ordered newest first, cards within a visit oldest first.
+  List<Entry> get results {
+    final visible = <Entry>[];
+    var start = 0;
+    while (start < entries.length) {
+      var end = start + 1;
+      while (end < entries.length && entries[end].visit == entries[start].visit) {
+        end++;
+      }
+      for (int i = end - 1; i >= start; i--) {
+        final e = entries[i];
+        if (e.active != null || e.card.filed && e.result.marks.isNotEmpty) visible.add(e);
+      }
+      start = end;
+    }
+    return visible;
+  }
 }
 
 class Trend {
@@ -130,7 +163,7 @@ class Trend {
     final result = e.active!.outcome;
     entries.add(e);
     total += result.total;
-    maximum += result.maximum;
+    maximum += result.maximum!;
   }
 
   int get visits => entries.map((e) => e.visit.id).toSet().length;
@@ -160,10 +193,12 @@ class Trend {
     final r = e.active!.outcome;
     return [
       s.title,
-      s.measure,
+      if (e.active!.work.manual && s.measure.trim().isEmpty) 'Handmatig · standaard',
+      if (!e.active!.work.manual && s.centreOnly) s.scoringLabel,
+      if (s.measure.isNotEmpty) s.measure,
       if (s.discipline.trim().isNotEmpty) s.discipline.trim(),
-      if (!s.rule.isBr && r.count != null && r.maximum / r.count! != 10)
-        '${formatNumber(r.maximum / r.count!)} p. per stuk',
+      if (!s.rule.isBr && r.count != null && r.maximum! / r.count! != 10)
+        '${formatNumber(r.maximum! / r.count!)} p. per stuk',
     ].join(' · ');
   }
 }
@@ -176,7 +211,7 @@ class Comparison {
   final Attempt trial;
   final Revision review;
   int get delta => review.outcome.total - trial.proposal!.total;
-  double get absolutePoints => (review.outcome.percent - trial.proposal!.percent).abs();
+  double get absolutePoints => (review.outcome.percent! - trial.proposal!.percent!).abs();
   int actions(String action) =>
       review.work.log.where((l) => l['trial'] == trial.id && l['action'] == action).length;
   int get added => actions('toegevoegd');
@@ -273,6 +308,7 @@ String csvCell(Object? value) {
 
 /// UTF-8 BOM, semicolon separator, decimal comma and CRLF for Dutch Excel.
 String exportCsv(History history) {
+  final exportedAt = DateTime.now();
   final out = StringBuffer('\ufeff');
   void row(List<Object?> values) => out.write('${values.map(csvCell).join(';')}\r\n');
   row([
@@ -298,6 +334,14 @@ String exportCsv(History history) {
     'Kaartnotitie',
     'Versie-ID',
     'Bevestigd (UTC)',
+    'Telregel',
+    'Punten',
+    'Deelfoto',
+    'Start beurt (lokaal)',
+    'Einde beurt (lokaal)',
+    'Duur beurt (s)',
+    'Pauzes beurt (s)',
+    'Beurtstatus',
   ]);
   for (final e in history.confirmed) {
     final r = e.active!, s = e.spec, o = r.outcome;
@@ -316,7 +360,7 @@ String exportCsv(History history) {
       r.method,
       o.total,
       o.maximum,
-      double.parse(o.percent.toStringAsFixed(4)),
+      o.percent == null ? null : double.parse(o.percent!.toStringAsFixed(4)),
       o.count,
       o.x,
       r.work.status.label,
@@ -324,6 +368,14 @@ String exportCsv(History history) {
       r.work.note,
       r.id,
       r.at,
+      r.work.manual ? r.method : s.scoringLabel,
+      r.work.manual && r.work.perPoint ? r.work.entries.join(' ') : '',
+      !r.work.manual && r.work.partial ? 'Ja' : '',
+      e.visit.startedAt?.toIso8601String(),
+      e.visit.endedAt?.toIso8601String(),
+      e.visit.durationAt(exportedAt)?.inSeconds,
+      e.visit.startedAt == null ? null : e.visit.pauseDuration.inSeconds,
+      e.visit.closed ? 'Afgesloten' : 'Open',
     ]);
   }
   return out.toString();

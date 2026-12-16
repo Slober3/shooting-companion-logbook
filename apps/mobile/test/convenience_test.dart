@@ -53,7 +53,7 @@ void main() {
     expect(result[2].active!.outcome.total, 8);
     expect(result[3].work.status, PhotoState.uncertain);
     expect(result[3].work.spec.measure, '');
-    expect(result.last.work.spec.count, 10);
+    expect(result.last.work.spec.count, isNull);
     expect(result.last.work.spec.meters, 15);
   });
   test('Repeat setup keeps new score blank, preserves original and can opt out', () async {
@@ -72,7 +72,7 @@ void main() {
     final copy = await book.addManual(v, repeat: r);
     expect(
       [copy.work.total, copy.work.x, copy.work.note, copy.work.maximum, copy.work.count],
-      ['', '', '', '30', '3'],
+      ['', '', '', '30', ''],
     );
     expect(copy.active, isNull);
     expect(copy.work.spec.title, r.work.spec.title);

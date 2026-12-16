@@ -65,6 +65,14 @@ flutter {
     source = "../.."
 }
 
+dependencies {
+    implementation("androidx.activity:activity:1.13.0")
+    val cameraVersion = "1.7.0"
+    for (module in listOf("core", "camera2", "lifecycle", "view")) {
+        implementation("androidx.camera:camera-$module:$cameraVersion")
+    }
+}
+
 androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
         // Native-assets plugins can contribute libraries outside the app

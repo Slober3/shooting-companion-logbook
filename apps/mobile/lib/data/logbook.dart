@@ -74,9 +74,16 @@ class Inventory {
       }
       check(c.revisions.map((r) => r.id).toSet().length == c.revisions.length);
       for (final r in c.revisions) {
-        r.outcome.validate(br: r.work.spec.rule.isBr);
+        r.outcome.validate(
+          br: r.work.spec.rule.isBr,
+          allowUnknownMaximum: r.work.allowsUnknownMaximum,
+        );
       }
       for (final w in [c.work, ...c.revisions.map((r) => r.work)]) {
+        check(
+          w.entries.length <= 10000 &&
+              w.entries.every((e) => RegExp(r'^(X|10|[0-9])$').hasMatch(e)),
+        );
         check(w.turns >= 0 && w.turns <= 3 && (w.photo != null || w.turns == 0));
         check(
           (w.photo == null || c.photos.contains(w.photo)) &&
@@ -109,6 +116,11 @@ class Inventory {
 
 bool isDigest(String v) => RegExp(r'^[0-9a-f]{64}$').hasMatch(v);
 
+class PhotoChanged extends FormatException {
+  const PhotoChanged()
+    : super('De kaart werd tijdens het toevoegen gewijzigd. Kies de foto opnieuw.');
+}
+
 class Logbook extends ChangeNotifier {
   final Directory root;
   final LogDatabase db;
@@ -118,7 +130,14 @@ class Logbook extends ChangeNotifier {
   Iterable<Visit> get visits => data.visits.values;
   Iterable<Sheet> get cards => data.cards.values;
   Json get prefs => data.prefs;
-  bool get experimental => prefs['experimental'] == true;
+  bool get photoAnalysisEnabled => prefs['experimental'] == true;
+  Json get _quick => prefs['quick'] is Map ? object(prefs['quick']) : {};
+  Rule? get preferredRule => Rule.builtIn.where((r) => r.key == _quick['rule']).firstOrNull;
+  String get preferredDistance {
+    final d = _quick['distance'];
+    return d is String && Spec(distance: d).meters != null ? d : '';
+  }
+
   List<Sheet> forVisit(String id) => data.forVisit(id);
   List<Visit> get ordered => visits.toList()
     ..sort((a, b) {
@@ -248,10 +267,16 @@ class Logbook extends ChangeNotifier {
 
   Future<Visit> newVisit() async {
     final last = prefs['recent'] == false ? null : recent;
-    final v = Visit(place: last?.place ?? '', defaults: last?.defaults.copy());
+    final v = Visit(place: last?.place ?? '', defaults: last?.defaults.copy())
+      ..setTimes(DateTime.now(), null);
     // Unknown historic photos must never inherit an automatic measurement
     // choice from a different visit without an explicit decision.
     if (v.defaults.measure == '.22 LR') v.defaults.measure = '';
+    // Visit defaults never silently promote a suggestion into a measured
+    // distance. Only an explicit preference is applied to a different day.
+    v.defaults.distance = preferredDistance;
+    v.defaults.expected = '';
+    if (preferredRule != null) v.defaults.rule = preferredRule!;
     await saveVisit(v);
     return v;
   }
@@ -268,22 +293,57 @@ class Logbook extends ChangeNotifier {
     return _save(sheet.id, () => db.put('cards', sheet.id, payload, parent: sheet.visit));
   }
 
-  Future<Sheet> addManual(Visit v, {bool manual = true, Revision? repeat}) => serial(() async {
-    if (!data.visits.containsKey(v.id)) throw const FormatException('De beurt ontbreekt.');
-    final c = Sheet(
-      v.id,
-      Work(
-        repeat?.work.spec.copy() ?? v.defaults.copy(),
-        manual: manual,
-        count: repeat?.outcome.count?.toString() ?? '',
-        maximum: repeat?.outcome.maximum.toString() ?? '',
-      ),
-    );
-    await db.putCard(c);
-    data.cards[c.id] = c;
-    publish();
-    return c;
-  });
+  Rule defaultDiagram(Visit v) {
+    final chosen = v.defaults.rule;
+    final fallback = chosen.supported ? chosen : Rule.precision;
+    if (chosen.supported) return chosen;
+    if (preferredRule != null) return preferredRule!;
+    if (prefs['recent'] == false) return fallback;
+    final saved = cards
+        .where(
+          (c) =>
+              c.visit == v.id &&
+              !c.work.manual &&
+              c.work.spec.measurable &&
+              c.work.photo == null &&
+              c.work.marks.isNotEmpty,
+        )
+        .lastOrNull;
+    if (saved != null) return saved.work.spec.rule;
+    return cards
+            .where(
+              (c) =>
+                  !c.work.manual &&
+                  c.work.spec.measurable &&
+                  c.work.photo == null &&
+                  c.work.marks.isNotEmpty,
+            )
+            .lastOrNull
+            ?.work
+            .spec
+            .rule ??
+        fallback;
+  }
+
+  Future<Sheet> addManual(Visit v, {bool manual = true, bool perPoint = false, Revision? repeat}) =>
+      serial(() async {
+        if (!data.visits.containsKey(v.id)) throw const FormatException('De beurt ontbreekt.');
+        final spec = repeat?.work.spec.copy() ?? v.defaults.copy();
+        if (!manual && repeat == null) spec.rule = defaultDiagram(v);
+        final c = Sheet(
+          v.id,
+          Work(
+            spec,
+            manual: manual,
+            perPoint: manual && perPoint,
+            maximum: repeat?.outcome.maximum?.toString() ?? '',
+          ),
+        );
+        await db.putCard(c);
+        data.cards[c.id] = c;
+        publish();
+        return c;
+      });
   Spec? completedDefaults(Visit v, Sheet c) {
     if (c.visit != v.id ||
         c.active != null ||
@@ -318,10 +378,6 @@ class Logbook extends ChangeNotifier {
     }
     if (s.distance.isEmpty && d.meters != null) {
       s.distance = d.distance;
-      changed = true;
-    }
-    if (s.expected.isEmpty && d.count != null) {
-      s.expected = d.expected;
       changed = true;
     }
     if (s.discipline.isEmpty && d.discipline.isNotEmpty) {
@@ -367,6 +423,7 @@ class Logbook extends ChangeNotifier {
     bool reference = false,
     bool allowDuplicate = false,
     bool queuePrint = false,
+    int? expectedGeneration,
     Json? remaining,
   }) => serial(() async {
     if (!data.visits.containsKey(v.id) || sheet != null && data.cards[sheet.id] != sheet) {
@@ -376,6 +433,12 @@ class Logbook extends ChangeNotifier {
       throw const FormatException('Deze foto is al geregistreerd.');
     }
     final original = sheet ?? Sheet(v.id, Work(v.defaults.copy()));
+    final before = expectedGeneration ?? original.generation;
+    void verify() {
+      if (original.generation != before) throw const PhotoChanged();
+    }
+
+    verify();
     final next = Sheet.read(cloneJson(original.json()));
     if (!next.photos.contains(photo.hash)) next.photos.add(photo.hash);
     if (reference) {
@@ -393,6 +456,7 @@ class Logbook extends ChangeNotifier {
       await db.putPhoto(stored);
       await db.putCard(next);
       if (remaining != null) await db.pref('input', remaining);
+      verify();
     });
     if (remaining != null) data.prefs['input'] = remaining;
     data.photos[photo.hash] = stored;
@@ -492,13 +556,38 @@ class Logbook extends ChangeNotifier {
     });
   }
 
+  Future<void> savePositions(Sheet c) async {
+    final w = c.work;
+    if (data.cards[c.id] != c ||
+        c.filed ||
+        c.active != null ||
+        c.job != null ||
+        w.manual ||
+        w.photo == null ||
+        w.aligned ||
+        w.unresolved ||
+        w.accepted.isEmpty ||
+        w.accepted.any(
+          (m) => m.miss || ![m.sourceX, m.sourceY].every((n) => n != null && n >= 0 && n <= 1),
+        )) {
+      throw const FormatException('Controleer eerst de punten op de foto.');
+    }
+    w.status = PhotoState.checked;
+    w.record('punten zonder score bewaard');
+    c.touch();
+    c.filed = true;
+    await save(c, edited: false);
+    await flush();
+  }
+
   Future<void> filePhoto(Sheet c, {required bool filed}) async {
     if (c.work.photo == null ||
         c.active != null ||
         c.job != null ||
         c.work.manual ||
-        c.work.marks.isNotEmpty ||
-        c.work.total.isNotEmpty ||
+        filed && c.work.marks.isNotEmpty ||
+        filed && c.work.total.isNotEmpty ||
+        filed && c.work.entries.isNotEmpty ||
         c.work.status == PhotoState.uncertain) {
       throw const FormatException(
         'Laat een kaart met een beoordeling open of bevestig het resultaat.',
@@ -540,6 +629,10 @@ class Logbook extends ChangeNotifier {
   });
 
   Future<void> delete(Visit v, {Sheet? only}) => serial(() async {
+    if (!identical(data.visits[v.id], v) ||
+        (only != null && !identical(data.cards[only.id], only))) {
+      throw const FormatException('Deze registratie is intussen gewijzigd.');
+    }
     if (only != null && only.visit != v.id) throw ArgumentError('Andere beurt');
     final gone = only == null ? forVisit(v.id) : [only];
     final ids = gone.map((c) => c.id).toSet();
@@ -574,6 +667,71 @@ class Logbook extends ChangeNotifier {
       }
     }
     publish();
+  });
+
+  /// Detach one image. Keep sources referenced by confirmed results and
+  /// earlier reviews so corrections and backups remain reproducible.
+  Future<bool> removePhoto(Sheet card, String hash) => serial(() async {
+    if (!identical(data.cards[card.id], card) ||
+        !card.photos.contains(hash) ||
+        card.job != null ||
+        card.inspecting ||
+        prefs['input'] != null) {
+      throw const FormatException('Rond de fotocontrole eerst af.');
+    }
+    final archived =
+        card.attempts.any((a) => a.photo == hash) ||
+        card.revisions.any((r) => r.work.photo == hash || r.work.reference == hash);
+    final before = card.generation;
+    final next = Sheet.read(cloneJson(card.json()));
+    if (next.work.photo == hash) {
+      next.work.photo = null;
+      next.work.turns = 0;
+      next.work.resetPositions();
+      next.work.manual = true;
+      if (next.work.total.isEmpty) next.work.perPoint = true;
+    }
+    if (next.work.reference == hash) next.work.reference = null;
+    if (!archived) {
+      next.photos.remove(hash);
+      next.olderChecks.removeWhere((p) => p['photo'] == hash);
+      if (next.paper?['photo'] == hash) next.paper = null;
+    }
+    final keepFiled = card.filed && next.work.photo != null;
+    next.work.record('foto losgekoppeld');
+    next.touch();
+    next.filed = keepFiled;
+    final unused = !archived && !cards.any((s) => s != card && s.photos.contains(hash));
+    await db.transaction(() async {
+      await db.putCard(next);
+      if (unused) await db.remove('photos', hash);
+      if (card.generation != before) {
+        throw const FormatException('Deze kaart is inmiddels gewijzigd.');
+      }
+    });
+    card.work = next.work;
+    card.touch();
+    card.filed = keepFiled;
+    card.photos
+      ..clear()
+      ..addAll(next.photos);
+    card.olderChecks
+      ..clear()
+      ..addAll(next.olderChecks);
+    card.paper = next.paper;
+    _failures.remove(card.id);
+    if (unused) {
+      data.photos.remove(hash);
+      for (final f in mediaCopies(hash)) {
+        try {
+          if (await f.exists()) await f.delete();
+        } on FileSystemException {
+          /* cache cleanup */
+        }
+      }
+    }
+    publish();
+    return archived;
   });
 
   Future<Json> snapshot() => serial(() async {

@@ -23,6 +23,15 @@ import kotlin.math.roundToInt
 class MainActivity : FlutterActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private var document: Pair<MethodChannel.Result, File>? = null
+    private var capture: Pair<MethodChannel.Result, String>? = null
+
+    private fun captured(batch: String): List<String> {
+        require(UUID.fromString(batch).toString() == batch)
+        val folder = File(filesDir, "logbook-camera/$batch")
+        return folder.listFiles().orEmpty().filter {
+            it.isFile && it.name.matches(Regex("[0-9]+[.]jpg")) && it.length() > 0
+        }.sortedBy { it.name }.map { it.absolutePath }
+    }
 
     private fun local(path: String): File {
         val file = File(path).canonicalFile
@@ -48,6 +57,24 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
             "app.shootingcompanion.logbook/files").setMethodCallHandler { call, result ->
             when (call.method) {
+                "readCapture", "capture" -> {
+                    val batch = call.argument<String>("batch")!!
+                    if (call.method == "readCapture") {
+                        result.success(captured(batch))
+                    } else if (capture != null) {
+                        result.error("BUSY","De camera is nog open.",null)
+                    } else {
+                        capture = result to batch
+                        try {
+                            startActivityForResult(Intent(this, DocumentCamera::class.java)
+                                .putExtra("batch", batch)
+                                .putExtra("single", call.argument<Boolean>("single") == true), 7816)
+                        } catch (_: Exception) {
+                            capture = null
+                            result.error("CAMERA","De camera kon niet openen.",null)
+                        }
+                    }
+                }
                 "free" -> result.success(StatFs(filesDir.path).availableBytes)
                 "unpackPhotos" -> offThread(result) {
                     val zip = local(call.argument<String>("path")!!)
@@ -174,6 +201,12 @@ class MainActivity : FlutterActivity() {
 
     @Deprecated("FlutterActivity dispatches plugin activities here")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == 7816) {
+            val (reply, batch) = capture ?: return
+            capture = null
+            reply.success(captured(batch))
+            return
+        }
         if (requestCode != 7814 && requestCode != 7815) {
             super.onActivityResult(requestCode,resultCode,data)
             return

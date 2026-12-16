@@ -67,6 +67,12 @@ ThemeData logTheme(Brightness brightness) {
   final base = ThemeData(colorScheme: scheme, useMaterial3: true);
   return base.copyWith(
     scaffoldBackgroundColor: bg,
+    expansionTileTheme: const ExpansionTileThemeData(shape: Border(), collapsedShape: Border()),
+    splashFactory: InkSparkle.splashFactory,
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    ),
     textTheme: base.textTheme.copyWith(
       bodyMedium: base.textTheme.bodyMedium!.copyWith(fontSize: 16),
     ),
@@ -135,8 +141,11 @@ String plural(int n, [String one = 'kaart', String many = 'kaarten']) =>
     '$n ${n == 1 ? one : many}';
 String pct(double d) => '${d.toStringAsFixed(1).replaceFirst('.', ',')}%';
 
-Future<T?> showPage<T>(BuildContext context, Widget screen) =>
-    Navigator.of(context).push<T>(MaterialPageRoute(builder: (_) => screen));
+Future<T?> showPage<T>(BuildContext context, Widget screen) {
+  // An undo action belongs to the previous screen, never to the next card.
+  ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+  return Navigator.of(context).push<T>(MaterialPageRoute(builder: (_) => screen));
+}
 void message(BuildContext context, String text) {
   if (!context.mounted) return;
   ScaffoldMessenger.of(context)
@@ -300,10 +309,7 @@ class Panel extends StatelessWidget {
     return Material(
       color: color ?? colors.surface,
       clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: cardRadius,
-        side: BorderSide(color: color ?? colors.outlineVariant),
-      ),
+      shape: const RoundedRectangleBorder(borderRadius: cardRadius),
       child: InkWell(
         onTap: tap,
         child: Padding(padding: EdgeInsets.all(inset), child: child),
@@ -360,7 +366,7 @@ class ActionBar extends StatelessWidget {
   Widget build(BuildContext context) => SafeArea(
     top: false,
     child: Padding(
-      padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
+      padding: const EdgeInsets.fromLTRB(18, 6, 18, 10),
       child: SizedBox(width: double.infinity, child: child),
     ),
   );

@@ -57,7 +57,10 @@ class Filters extends StatelessWidget {
       filter.values.remove(f);
     } else {
       filter.values[f] = options[selected];
-      if (f == Facet.status && options[selected] == 'Alleen foto') filter.open = false;
+      if (f == Facet.status &&
+          const {'Alleen foto', 'Punten bewaard', 'Bevestigd'}.contains(options[selected])) {
+        filter.open = false;
+      }
     }
     refresh();
   }
@@ -71,56 +74,57 @@ class Filters extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
+        Wrap(
+          spacing: 7,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            FilterChip(
+              label: Text(periodText),
+              selected: filter.dates,
+              onSelected: (_) => period(context),
+              avatar: const Icon(Icons.calendar_today_outlined, size: 16),
+            ),
+            FilterChip(
+              label: Text(filter.values[Facet.card] ?? 'Kaarttype'),
+              selected: filter.values.containsKey(Facet.card),
+              onSelected: (_) => facet(context, Facet.card),
+            ),
+            ActionChip(
+              label: const Text('Meer'),
+              avatar: const Icon(Icons.tune, size: 18),
+              onPressed: () async {
+                final choice = await menu<Facet>(context, 'Filter op', [
+                  for (final f in Facet.values.where(
+                    (f) => f != Facet.card && (search || f != Facet.status),
+                  ))
+                    (
+                      f,
+                      filter.values[f] == null ? f.title : '${f.title} · ${filter.values[f]}',
+                      Icons.filter_list_rounded,
+                    ),
+                ]);
+                if (choice != null && context.mounted) await facet(context, choice);
+              },
+            ),
+            if (search) ...[
               FilterChip(
-                label: Text(periodText),
-                selected: filter.dates,
-                onSelected: (_) => period(context),
-                avatar: const Icon(Icons.calendar_today_outlined, size: 16),
-              ),
-              const SizedBox(width: 8),
-              FilterChip(
-                label: Text(filter.values[Facet.card] ?? 'Kaarttype'),
-                selected: filter.values.containsKey(Facet.card),
-                onSelected: (_) => facet(context, Facet.card),
-              ),
-              const SizedBox(width: 8),
-              ActionChip(
-                label: const Text('Meer'),
-                avatar: const Icon(Icons.tune, size: 18),
-                onPressed: () async {
-                  final choice = await menu<Facet>(context, 'Filter op', [
-                    for (final f in Facet.values.where(
-                      (f) => f != Facet.card && (search || f != Facet.status),
-                    ))
-                      (
-                        f,
-                        filter.values[f] == null ? f.title : '${f.title} · ${filter.values[f]}',
-                        Icons.filter_list_rounded,
-                      ),
-                  ]);
-                  if (choice != null && context.mounted) await facet(context, choice);
+                label: const Text('Open kaarten'),
+                selected: filter.open,
+                onSelected: (v) {
+                  filter.open = v;
+                  if (v &&
+                      const {
+                        'Alleen foto',
+                        'Punten bewaard',
+                        'Bevestigd',
+                      }.contains(filter.values[Facet.status])) {
+                    filter.values.remove(Facet.status);
+                  }
+                  refresh();
                 },
               ),
-              if (search) ...[
-                const SizedBox(width: 8),
-                FilterChip(
-                  label: const Text('Open kaarten'),
-                  selected: filter.open,
-                  onSelected: (v) {
-                    filter.open = v;
-                    if (v && filter.values[Facet.status] == 'Alleen foto') {
-                      filter.values.remove(Facet.status);
-                    }
-                    refresh();
-                  },
-                ),
-              ],
             ],
-          ),
+          ],
         ),
         if (!filter.empty)
           Wrap(
@@ -200,6 +204,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ..showSnackBar(
             SnackBar(
               content: Text(filed ? '$size als foto bewaard.' : '$size heropend.'),
+              persist: false,
               duration: const Duration(seconds: 8),
               action: SnackBarAction(
                 label: 'Ongedaan maken',

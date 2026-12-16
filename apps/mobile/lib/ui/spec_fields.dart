@@ -1,4 +1,5 @@
 import 'common.dart';
+import 'quick_preferences.dart';
 
 Future<Rule?> chooseRule(BuildContext context, Logbook book) async {
   final custom = {
@@ -35,7 +36,7 @@ Future<String?> chooseMeasure(BuildContext context) async {
   final choice = await menu<String>(context, 'Scoreprofiel', [
     ('.22 LR', '.22 LR', Icons.verified_outlined),
     (Spec.mixed, Spec.mixed, Icons.shuffle_rounded),
-    ('', 'Onbekend', Icons.help_outline),
+    ('', 'Middelpunt · alle kaarten', Icons.adjust),
     ('custom', 'Ander profiel · handmatig', Icons.edit_outlined),
   ]);
   if (choice == 'custom' && context.mounted) return askText(context, 'Naam scoreprofiel');
@@ -102,10 +103,10 @@ class _SpecFieldsState extends State<SpecFields> {
               trailing: const Icon(Icons.chevron_right),
               onTap: rule,
             ),
-            const Divider(height: 1, indent: 16, endIndent: 16),
+
             ListTile(
               title: const Text('Scoreprofiel'),
-              subtitle: Text(s.measure.isEmpty ? 'Onbekend' : s.measure),
+              subtitle: Text(s.measure.isEmpty ? 'Middelpunt' : s.measure),
               leading: const Icon(Icons.tune),
               trailing: const Icon(Icons.chevron_right),
               onTap: measure,
@@ -119,42 +120,17 @@ class _SpecFieldsState extends State<SpecFields> {
       ],
       if (s.measure == Spec.mixed) ...[
         smallGap,
-        const Notice(
-          'De app controleert alleen de foto en het drukwerk. Een handmatig totaal blijft zichtbaar in Historiek en CSV.',
-        ),
+        const Notice('Bij gemengde kaarten telt het middelpunt per markering.'),
       ],
       gap,
-      Pair(
-        Field(
-          'Afstand (m)',
-          s.distance,
-          (v) {
-            s.distance = v;
-            commit();
-          },
-          decimal: true,
-          hint: 'Optioneel',
-        ),
-        Field(
-          'Verwacht aantal',
-          s.expected,
-          (v) {
-            s.expected = v;
-            commit();
-          },
-          number: true,
-          hint: 'Optioneel',
-        ),
-        breakAt: 286,
-      ),
-      if (s.distance.trim().isNotEmpty && s.meters == null ||
-          s.expected.trim().isNotEmpty && s.count == null)
+      DistanceInput(s.distance, (v) {
+        s.distance = v;
+        commit();
+      }),
+      if (s.distance.trim().isNotEmpty && s.meters == null)
         const Padding(
           padding: EdgeInsets.only(top: 8),
-          child: Notice(
-            'Een ongeldige afstand of een ongeldig aantal blijft onbekend.',
-            warn: true,
-          ),
+          child: Notice('Ongeldige afstand. De afstand blijft onbekend.', warn: true),
         ),
       if (widget.discipline) ...[
         gap,
@@ -188,6 +164,67 @@ class SaveStatus extends StatelessWidget {
   );
 }
 
+Future<void> selectPhotos(
+  BuildContext context,
+  Logbook book,
+  Visit visit, {
+  required bool camera,
+  Sheet? sheet,
+  bool reference = false,
+  VoidCallback? after,
+  OnImported? queued,
+}) async {
+  final input = Intake(book);
+  if (input.busy) {
+    message(context, 'De vorige selectie wordt nog bewaard.');
+    return;
+  }
+  if (!reference &&
+      sheet != null &&
+      input.pending == null &&
+      (sheet.work.marks.isNotEmpty || sheet.work.anchor != null) &&
+      !await confirm(
+        context,
+        'Andere scorefoto kiezen?',
+        'De uitlijning en de losse markeringen horen bij de huidige kaart. De vorige foto en bevestigde resultaten blijven beschikbaar.',
+        'Foto kiezen',
+      )) {
+    return;
+  }
+  if (!context.mounted) return;
+  Future<bool> duplicate(String hash) async =>
+      context.mounted &&
+      await confirm(
+        context,
+        'Deze foto is al bewaard',
+        'Wil je met dezelfde afbeelding een extra kaart registreren?',
+        'Extra kaart',
+      );
+  final errors = input.pending != null
+      ? await input.resume(duplicate: duplicate, onImported: queued)
+      : await input.choose(
+          visit,
+          camera: camera,
+          sheet: sheet,
+          reference: reference,
+          duplicate: duplicate,
+          onImported: queued,
+        );
+  if (!context.mounted) return;
+  if (errors.isNotEmpty) {
+    await showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        scrollable: true,
+        title: const Text('Controleer de fotokeuze'),
+        content: Text(errors.join('\n')),
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Sluiten'))],
+      ),
+    );
+  }
+  if (context.mounted) after?.call();
+}
+
 class PhotoActions extends StatefulWidget {
   const PhotoActions(
     this.book,
@@ -215,55 +252,16 @@ class _PhotoActionsState extends State<PhotoActions> {
     setState(() => busy = true);
     FocusManager.instance.primaryFocus?.unfocus();
     await protect(context, () async {
-      final input = Intake(widget.book);
-      if (input.busy) {
-        message(context, 'De vorige selectie wordt nog bewaard.');
-        return;
-      }
-      if (!widget.reference &&
-          widget.sheet != null &&
-          input.pending == null &&
-          (widget.sheet!.work.marks.isNotEmpty || widget.sheet!.work.anchor != null) &&
-          !await confirm(
-            context,
-            'Andere scorefoto kiezen?',
-            'De uitlijning en de losse markeringen horen bij de huidige kaart. De vorige foto en bevestigde resultaten blijven beschikbaar.',
-            'Foto kiezen',
-          )) {
-        return;
-      }
-      if (!mounted) return;
-      Future<bool> duplicate(String hash) async =>
-          mounted &&
-          await confirm(
-            context,
-            'Deze foto is al bewaard',
-            'Wil je met dezelfde afbeelding een extra kaart registreren?',
-            'Extra kaart',
-          );
-      final errors = input.pending != null
-          ? await input.resume(duplicate: duplicate, onImported: widget.queued)
-          : await input.choose(
-              widget.visit,
-              camera: camera,
-              sheet: widget.sheet,
-              reference: widget.reference,
-              duplicate: duplicate,
-              onImported: widget.queued,
-            );
-      if (!mounted) return;
-      if (errors.isNotEmpty) {
-        await showDialog<void>(
-          context: context,
-          builder: (c) => AlertDialog(
-            scrollable: true,
-            title: const Text('Controleer de fotokeuze'),
-            content: Text(errors.join('\n')),
-            actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Sluiten'))],
-          ),
-        );
-      }
-      if (mounted) widget.after?.call();
+      await selectPhotos(
+        context,
+        widget.book,
+        widget.visit,
+        camera: camera,
+        sheet: widget.sheet,
+        reference: widget.reference,
+        queued: widget.queued,
+        after: widget.after,
+      );
     });
     if (mounted) setState(() => busy = false);
   }

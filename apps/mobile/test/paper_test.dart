@@ -43,8 +43,10 @@ void main() {
     dir = await Directory.systemTemp.createTemp('paper');
     book = Logbook(dir, background: false);
     await book.initialize();
+    // Imported mixed photos only receive a print check after explicit opt-in.
     await book.setPref('experimental', true);
     visit = await book.newVisit();
+    visit.defaults.measure = Spec.mixed;
     detector = NoScores();
     queue = ProcessingQueue(
       book,
@@ -60,7 +62,8 @@ void main() {
     await book.close();
     await dir.delete(recursive: true);
   });
-  test('Unknown, mixed and unsupported profiles run only a print probe', () async {
+  test('Opt-out stores each photo without print checks or warnings', () async {
+    await book.setPref('experimental', false);
     for (final value in ['nothing', '', Spec.mixed]) {
       visit.defaults = Spec(rule: Rule.precision, distance: '15', measure: value);
       final card = await stage(book.cards.length);
@@ -69,15 +72,15 @@ void main() {
       expect(card.work.spec.measure, value);
       expect(card.attempts, isEmpty);
       expect(calculateScore(card.work), isNull);
-      expect(suggestion(card), Rule.precision);
+      expect(suggestion(card), isNull);
       expect(card.work.marks, isEmpty);
-      expect(photoWarnings(card), hasLength(2));
+      expect(photoWarnings(card), isEmpty);
     }
     expect(detector.requests, 0);
     await book.load();
     final reports = calculateReports(History(book.ordered, book.cards, Filter()).entries);
-    expect(reports.attempted, 3);
-    expect(reports.affected, 3);
+    expect(reports.attempted, 0);
+    expect(reports.affected, 0);
   });
   test('Mixed scores visible on export, excluded from comparison', () async {
     visit.defaults = Spec(rule: Rule.precision, measure: Spec.mixed, distance: '15');
@@ -90,7 +93,9 @@ void main() {
     expect(exportCsv(h), contains(Spec.mixed));
     expect(calculateReports(h.entries).groups, isEmpty);
   });
-  test('No automatic profile inheritance by image or a new visit', () async {
+  test('Opt-out does not inherit a profile by image or new visit', () async {
+    await book.setPref('experimental', false);
+    visit.defaults.measure = '';
     final c = await stage(1);
     await queue.intake(c);
     await queue.idle;
@@ -225,8 +230,10 @@ void main() {
     },
   );
   test('ZIP-04 archive just the filtered selection, undo, reload and reopen', () async {
+    visit.defaults.measure = '';
     final a = await stage(1), b = await stage(2), outside = await stage(3);
     for (final c in [a, b]) {
+      c.work.record('foto uit ZIP · test');
       await queue.intake(c);
     }
     await queue.idle;
@@ -242,6 +249,7 @@ void main() {
     expect(History(book.ordered, book.cards, filter).entries, isEmpty);
     expect(outside.open, isTrue);
     expect(a.printChecks, hasLength(1));
+    expect(a.work.spec.rule, Rule.unknown);
     expect(a.active, isNull);
     expect(a.label, 'Alleen foto');
     final redo = await book.setPhotoSelection(undo, filed: false);

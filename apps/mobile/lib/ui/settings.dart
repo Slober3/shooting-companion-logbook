@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'common.dart';
+import 'quick_preferences.dart';
 import '../backup/archive.dart';
 import 'album.dart';
 
@@ -129,6 +130,22 @@ class _SettingsState extends State<Settings> {
               : ListView(
                   padding: pad,
                   children: [
+                    Panel(
+                      inset: 4,
+                      child: ListTile(
+                        leading: const Icon(Icons.tune),
+                        title: const Text('Standaardkaart en afstand'),
+                        subtitle: Text(
+                          [
+                            book.preferredRule?.name ?? 'Automatisch',
+                            if (book.preferredDistance.isNotEmpty) '${book.preferredDistance} m',
+                          ].join(' · '),
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => editPreferences(context, book),
+                      ),
+                    ),
+                    gap,
                     const Text('Foto’s en kaarten', style: heading),
                     smallGap,
                     Panel(
@@ -136,11 +153,11 @@ class _SettingsState extends State<Settings> {
                       child: Column(
                         children: [
                           SwitchListTile(
-                            title: const Text('Experimentele fotovoorstellen'),
+                            title: const Text('Foto’s automatisch analyseren'),
                             subtitle: const Text(
-                              'Alleen voor de drie ingebouwde kaarten met .22 LR. Controleer ieder voorstel.',
+                              'Standaard uit. Herkenning op papier is nog niet gevalideerd. Controleer elk voorstel en de schaal.',
                             ),
-                            value: book.experimental,
+                            value: book.photoAnalysisEnabled,
                             onChanged: (value) =>
                                 protect(context, () => book.setPref('experimental', value)),
                           ),
@@ -233,13 +250,13 @@ class _SettingsState extends State<Settings> {
                     ),
                     gap,
                     ListTile(
-                      title: const Text('Shooting Companion · 0.1.0'),
+                      title: const Text('Shooting Companion · 0.2.0'),
                       subtitle: const Text('Proefversie · licenties'),
                       trailing: const Icon(Icons.info_outline),
                       onTap: () => showLicensePage(
                         context: context,
                         applicationName: 'Shooting Companion',
-                        applicationVersion: '0.1.0',
+                        applicationVersion: '0.2.0',
                       ),
                     ),
                   ],
@@ -279,7 +296,7 @@ class Profiles extends StatelessWidget {
                   children: [
                     Text(r.name, style: heading),
                     smallGap,
-                    Text('Versie ${r.target!.profileVersion} · .22 LR · proefstand'),
+                    Text('Versie ${r.target!.profileVersion} · middelpunt of lijncontact'),
                     Text(
                       '${formatNumber(r.target!.physicalCardWidthMm)} × ${formatNumber(r.target!.physicalCardHeightMm)} mm · meetprofiel ${formatNumber(r.gauge!)} mm',
                     ),

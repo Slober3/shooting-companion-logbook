@@ -1,225 +1,95 @@
-import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:shooting_companion_photo_geometry/photo_geometry.dart' as g;
 import 'package:shooting_companion_domain/domain.dart' as domain;
 
 import '../detection/analysis.dart';
 import 'common.dart';
 
-class Coordinates {
-  Coordinates(this.work, this.size)
-    : target = work.spec.rule.target!,
-      matrix = work.anchor == null
-          ? null
-          : g.ProjectiveTransform(List<double>.from(work.anchor!['matrix']));
-  final Work work;
-  final Size size;
-  final domain.TargetProfile target;
-  final g.ProjectiveTransform? matrix;
-  late final inverse = matrix?.inverse();
-  Offset image(double x, double y) {
-    final p = inverse?.apply(g.TransformPoint(x, y));
-    return Offset(
-      (p?.x ?? (x / target.physicalCardWidthMm + .5)) * size.width,
-      (p?.y ?? (y / target.physicalCardHeightMm + .5)) * size.height,
-    );
-  }
-
-  Offset physical(Offset position) {
-    final u = position.dx / size.width, v = position.dy / size.height;
-    final p = matrix?.apply(g.TransformPoint(u, v));
-    return p == null
-        ? Offset((u - .5) * target.physicalCardWidthMm, (v - .5) * target.physicalCardHeightMm)
-        : Offset(p.x, p.y);
-  }
-
-  bool place(Mark m, Offset position) {
-    final point = physical(position);
-    if (point.dx.abs() > target.physicalCardWidthMm / 2 ||
-        point.dy.abs() > target.physicalCardHeightMm / 2) {
-      return false;
-    }
-    final bull = target.bullAt(point.dx, point.dy, recordOnly: true);
-    if (work.spec.rule.isBr && bull == null) return false;
-    m.x = point.dx;
-    m.y = point.dy;
-    m.bull = bull?.id;
-    m.choice = Choice.checked;
-    if (work.photo != null) {
-      m.sourceX = position.dx / size.width;
-      m.sourceY = position.dy / size.height;
-    }
-    return true;
-  }
-}
-
-class Diagram extends CustomPainter {
-  Diagram(this.work, {this.lines = true, this.selected, this.scale = 1});
-  final Work work;
-  final bool lines;
-  final String? selected;
-  final double scale;
-  void text(Canvas canvas, String value, Offset at, Color color, double size) {
-    final label = TextPainter(
-      text: TextSpan(
-        text: value,
-        style: TextStyle(color: color, fontSize: size, fontWeight: FontWeight.w800),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    label.paint(canvas, at - Offset(label.width / 2, label.height / 2));
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final coord = Coordinates(work, size);
-    final target = coord.target;
-    final blank = work.photo == null;
-    final paint = Paint();
-    if (blank) canvas.drawRect(Offset.zero & size, paint..color = const Color(0xfffbf7e9));
-    if (lines || blank) {
-      final centers = target.bulls.isEmpty
-          ? [(0.0, 0.0, '')]
-          : [
-              for (final b in target.bulls)
-                (b.centerXMm, b.centerYMm, b.role == domain.TargetBullRole.sighter ? 'P' : b.label),
-            ];
-      for (final (x, y, label) in centers) {
-        final center = coord.image(x, y);
-        if (blank && target.blackOuterDiameterMm != null) {
-          canvas.drawCircle(
-            center,
-            size.width * target.blackOuterDiameterMm! / 2 / target.physicalCardWidthMm,
-            paint
-              ..color = const Color(0xff253331)
-              ..style = PaintingStyle.fill,
-          );
-        }
-        for (final ring in target.rings) {
-          final radius = ring.outerDiameterMm / 2;
-          final dark = ring.outerDiameterMm <= (target.blackOuterDiameterMm ?? 0);
-          paint
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = (blank ? 0.8 : 1.05) / math.sqrt(scale)
-            ..color = blank ? (dark ? Colors.white70 : Colors.blueGrey) : const Color(0x9900cdae);
-          if (blank) {
-            canvas.drawCircle(center, size.width * radius / target.physicalCardWidthMm, paint);
-          } else {
-            final path = Path();
-            final steps = target.bulls.isEmpty ? 100 : 32;
-            for (int j = 0; j <= steps; j++) {
-              final a = j * 2 * math.pi / steps;
-              final p = coord.image(x + math.cos(a) * radius, y + math.sin(a) * radius);
-              if (j == 0) {
-                path.moveTo(p.dx, p.dy);
-              } else {
-                path.lineTo(p.dx, p.dy);
-              }
-            }
-            canvas.drawPath(path, paint);
-          }
-        }
-        if (label.isNotEmpty) {
-          text(
-            canvas,
-            label,
-            coord.image(x - 19, y - 20),
-            label == 'P' ? Colors.blueGrey : petrol,
-            7,
-          );
-        }
-      }
-    }
-    for (final (index, m) in work.marks.indexed) {
-      if (m.miss || m.choice == Choice.excluded) continue;
-      final center = coord.image(m.x, m.y);
-      final active = selected == m.id;
-      final color = switch (m.choice) {
-        Choice.pending => ochre,
-        Choice.proposed => const Color(0xffb3deff),
-        _ => mint,
-      };
-      final unit = 1 / scale;
-      final radius = (active ? 11 : 8) * unit;
-      canvas.drawCircle(
-        center,
-        radius + 2 * unit,
-        paint
-          ..style = PaintingStyle.fill
-          ..color = ink,
-      );
-      canvas.drawCircle(center, radius, paint..color = color);
-      if (active) {
-        canvas.drawCircle(
-          center,
-          radius + 4 * unit,
-          paint
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 2 * unit
-            ..color = Colors.white,
-        );
-      }
-      final pending = m.choice == Choice.pending;
-      text(
-        canvas,
-        pending
-            ? (m.reason == 'Scoregrens' ? '◇' : '?')
-            : m.count > 1
-            ? '${m.count}×'
-            : m.badge(work.spec.rule, index),
-        center,
-        ink,
-        10 * unit,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(Diagram old) => true;
-}
+part 'board/diagram.dart';
+part 'board/gestures.dart';
+part 'board/layers.dart';
+part 'board/alignment.dart';
 
 enum Tool { inspect, add, move }
 
+/// Read dimensions from the oriented working copy without a second decode.
+/// The painter and pointer math use its exact aspect, even for cropped photos.
+Future<Size> boardPhotoSize(File photo) async {
+  final buffer = await ui.ImmutableBuffer.fromFilePath(photo.path);
+  try {
+    final meta = await ui.ImageDescriptor.encoded(buffer);
+    try {
+      return Size(meta.width.toDouble(), meta.height.toDouble());
+    } finally {
+      meta.dispose();
+    }
+  } finally {
+    buffer.dispose();
+  }
+}
+
 class Board extends StatefulWidget {
-  const Board(this.work, this.file, this.update, this.inspect, {super.key, this.focus});
+  const Board(this.work, this.file, this.update, this.inspect, {super.key, this.book});
   final Work work;
   final File? file;
   final void Function(Mark mark, bool add) update;
   final void Function(Mark mark) inspect;
-  final String? focus;
+  final Logbook? book;
   @override
   State<Board> createState() => BoardState();
 }
 
 class BoardState extends State<Board> {
   final view = TransformationController();
-  late Size size;
-  Size? natural;
-  bool lines = false;
-  bool markers = true;
+  Size size = Size.zero;
+  bool lines = true, markers = true;
   Tool tool = Tool.inspect;
   String? selected;
-  late Future<Size?> ratio;
+  int? outerValue;
+  Future<Size>? ratio;
+  late _DotSize _dot;
+  late String _page;
+  Mark? _drag;
+  Offset? _preview;
   Work get w => widget.work;
+  double get _zoom => view.value.storage[0]; // InteractiveViewer uses unrotated, uniform XY scale.
+  String get _viewId => '${widget.file?.path}|${w.photo}|${w.turns}|${w.spec.rule.version}';
+
   @override
   void initState() {
     super.initState();
-    ratio = _size();
+    _dot = _DotSize.read(widget.book?.prefs['markerSize']);
+    _page = _viewId;
+    ratio = widget.file == null ? null : boardPhotoSize(widget.file!);
   }
 
   @override
   void didUpdateWidget(Board oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.file?.path != oldWidget.file?.path) {
-      natural = null;
+    if (_viewId != _page) {
+      _page = _viewId;
+      _drag = null;
+      _preview = null;
       selected = null;
+      outerValue = null;
+      lines = markers = true;
       tool = Tool.inspect;
       view.value = Matrix4.identity();
-      ratio = _size();
+      ratio = widget.file == null ? null : boardPhotoSize(widget.file!);
+    } else if (oldWidget.work != w || selected != null && !_visible.any((m) => m.id == selected)) {
+      // A replacement snapshot (undo) must not be edited by a stale touch.
+      _drag = null;
+      _preview = null;
+      selected = null;
+      tool = Tool.inspect;
     }
   }
+
+  Iterable<Mark> get _visible => w.marks.where((m) => !m.miss && m.choice != Choice.excluded);
 
   @override
   void dispose() {
@@ -227,40 +97,45 @@ class BoardState extends State<Board> {
     super.dispose();
   }
 
-  Future<Size?> _size() async {
-    if (widget.file == null) return null;
-    final stream = ResizeImage.resizeIfNeeded(
-      1200,
-      null,
-      FileImage(widget.file!),
-    ).resolve(ImageConfiguration.empty);
-    final complete = Completer<Size?>();
-    late ImageStreamListener listener;
-    listener = ImageStreamListener(
-      (image, _) {
-        if (!complete.isCompleted) {
-          complete.complete(Size(image.image.width.toDouble(), image.image.height.toDouble()));
-        }
-        image.dispose();
-        stream.removeListener(listener);
-      },
-      onError: (Object error, StackTrace? stack) {
-        if (!complete.isCompleted) complete.complete(null);
-        stream.removeListener(listener);
-      },
-    );
-    stream.addListener(listener);
-    return complete.future;
+  void _configure(VoidCallback apply) => setState(apply);
+  Future<void> _saveSize(_DotSize size) async {
+    try {
+      await widget.book?.setPref('markerSize', size.key);
+    } catch (_) {
+      if (mounted) message(context, 'De puntgrootte kon niet worden onthouden.');
+    }
+  }
+
+  void _center(Offset pos, double zoom) {
+    final scale = zoom.clamp(w.partial ? .5 : 1.0, 20.0).toDouble();
+    double shift(double width, double x) {
+      if (scale <= 1) return width * (1 - scale) / 2;
+      return (width / 2 - x * scale).clamp(width * (1 - scale), 0.0).toDouble();
+    }
+
+    view.value = Matrix4.identity()
+      ..translateByDouble(shift(size.width, pos.dx), shift(size.height, pos.dy), 0, 1)
+      ..scaleByDouble(scale, scale, scale, 1);
   }
 
   void focus(double x, double y, {double zoom = 5, String? id}) {
-    if (natural == null) return;
-    final pos = Coordinates(w, size).image(x, y);
-    final dx = (size.width / 2 - pos.dx * zoom).clamp(size.width * (1 - zoom), 0.0).toDouble();
-    final dy = (size.height / 2 - pos.dy * zoom).clamp(size.height * (1 - zoom), 0.0).toDouble();
-    view.value = Matrix4.identity()
-      ..translateByDouble(dx, dy, 0, 1)
-      ..scaleByDouble(zoom, zoom, 1, 1);
+    if (size.isEmpty) return;
+    final coord = Coordinates(w, size);
+    if (coord.photoOnly) {
+      final m = _visible.where((m) => m.id == id).firstOrNull;
+      if (m != null) _focusAt(coord.position(m), zoom, id);
+      return;
+    }
+    _focusAt(coord.image(x, y), zoom, id);
+  }
+
+  void focusPhoto(double u, double v, {double zoom = 5, String? id}) {
+    if (size.isEmpty) return;
+    _focusAt(Offset(u * size.width, v * size.height), zoom, id);
+  }
+
+  void _focusAt(Offset point, double zoom, String? id) {
+    _center(point, zoom);
     setState(() {
       selected = id;
       markers = true;
@@ -269,298 +144,275 @@ class BoardState extends State<Board> {
   }
 
   void relocate(Mark m) {
-    focus(m.x, m.y, id: m.id);
+    _focusAt(Coordinates(w, size).position(m), math.max(5, _zoom), m.id);
     setState(() => tool = Tool.move);
   }
 
-  void tap(Offset at) {
-    if (!markers) return;
+  void _magnify(double factor) {
+    final active = _visible.where((m) => m.id == selected).firstOrNull;
+    final from = active == null || factor < 1
+        ? view.toScene(size.center(Offset.zero))
+        : Coordinates(w, size).position(active);
+    _center(from, _zoom * factor);
+  }
+
+  List<Mark> _near(Offset at) {
+    if (!markers || tool != Tool.inspect) return [];
     final coord = Coordinates(w, size);
-    if (tool == Tool.inspect) {
-      Mark? nearest;
-      var best = 26 / view.value.getMaxScaleOnAxis();
-      for (final m in w.marks.where((m) => !m.miss && m.choice != Choice.excluded)) {
-        final d = (coord.image(m.x, m.y) - at).distance;
-        if (d <= best) {
-          best = d;
-          nearest = m;
-        }
-      }
-      if (nearest != null) {
-        focus(nearest.x, nearest.y, id: nearest.id);
-        widget.inspect(nearest);
-      }
+    final hits = <(Mark, double)>[];
+    for (final m in _visible) {
+      final distance = (coord.position(m) - at).distance * _zoom;
+      if (distance <= _dot.radius + 7) hits.add((m, distance));
+    }
+    hits.sort((a, b) => a.$2.compareTo(b.$2));
+    // A precisely tapped point wins. For practically indistinguishable
+    // marks, let the user choose instead of moving a neighbouring point.
+    return [
+      for (final p in hits)
+        if (p.$2 - hits.first.$2 < 5) p.$1,
+    ];
+  }
+
+  Mark? _pick(Offset at) {
+    final near = _near(at);
+    return near.length == 1 ? near.first : null;
+  }
+
+  Future<void> _tap(Offset at) async {
+    if (!markers) return;
+    final near = _near(at);
+    if (near.length == 1) {
+      widget.inspect(near.first);
+    } else if (near.isNotEmpty) {
+      final first = near.first;
+      _focusAt(Coordinates(w, size).position(first), math.max(6, _zoom * 2), null);
+      final mark = await menu<Mark>(context, 'Welk punt?', [
+        for (final m in near)
+          (
+            m,
+            '${m.caption(w.spec.rule, w.marks.indexOf(m))}${w.spec.rule.isBr ? ' · punt ${w.marks.indexOf(m) + 1}' : ''}',
+            Icons.touch_app_outlined,
+          ),
+      ]);
+      if (mounted && mark != null && _visible.contains(mark)) widget.inspect(mark);
+    } else {
+      final moving = tool == Tool.move;
+      final current = moving ? _visible.where((m) => m.id == selected).firstOrNull : null;
+      if (!moving || current != null) _place(current, at);
+    }
+  }
+
+  void _place(Mark? current, Offset at) {
+    final m = current == null ? Mark() : Mark.read(current.json());
+    if (!Coordinates(w, size).place(m, at)) {
+      message(
+        context,
+        w.spec.rule.isBr
+            ? 'Kies een positie in een wedstrijdvak.'
+            : 'Kies een positie binnen de zichtbare kaart.',
+      );
       return;
     }
-    final moving = tool == Tool.move;
-    final current = w.marks.where((m) => m.id == selected).firstOrNull;
-    if (moving && current == null) return;
-    final m = moving ? Mark.read(current!.json()) : Mark();
-    if (!coord.place(m, at)) {
-      message(context, 'Kies een positie binnen de kaart of een wedstrijdvak.');
-      return;
-    }
-    widget.update(m, !moving);
+    widget.update(m, current == null);
     setState(() {
       selected = m.id;
-      tool = Tool.inspect;
+      if (tool == Tool.move) tool = Tool.inspect;
     });
+  }
+
+  void _previewDrag(Mark mark, Offset at) {
+    if (!_visible.contains(mark)) return;
+    setState(() {
+      _drag = mark;
+      selected = mark.id;
+      _preview = at;
+    });
+  }
+
+  void _finishDrag(bool commit) {
+    final mark = _drag, pos = _preview;
+    if (mark == null || pos == null || !mounted) return;
+    setState(() {
+      _drag = null;
+      _preview = null;
+    });
+    if (commit && _visible.contains(mark)) _place(mark, pos);
+  }
+
+  Widget _viewer(Size natural) {
+    final extra = w.partial;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: SizedBox.fromSize(
+        size: size,
+        child: ColoredBox(
+          color: ink,
+          child: ValueListenableBuilder<Matrix4>(
+            valueListenable: view,
+            builder: (context, matrix, child) {
+              final zoom = _zoom;
+              final pos = _preview;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  // When zoomed, let image panning win over page scrolling.
+                  MediaQuery(
+                    data: MediaQuery.of(context).copyWith(
+                      gestureSettings: zoom > 1 ? const DeviceGestureSettings(touchSlop: 3) : null,
+                    ),
+                    child: InteractiveViewer(
+                      transformationController: view,
+                      minScale: extra ? .5 : 1,
+                      maxScale: 20,
+                      boundaryMargin: extra
+                          ? EdgeInsets.symmetric(
+                              horizontal: size.width / 2 / zoom,
+                              vertical: size.height / 2 / zoom,
+                            )
+                          : EdgeInsets.zero,
+                      child: RawGestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        gestures: {
+                          PointGesture<Mark>:
+                              GestureRecognizerFactoryWithHandlers<PointGesture<Mark>>(
+                                PointGesture<Mark>.new,
+                                (r) => r
+                                  ..pick = _pick
+                                  ..tap = _tap
+                                  ..preview = _previewDrag
+                                  ..finish = _finishDrag,
+                              ),
+                        },
+                        child: child,
+                      ),
+                    ),
+                  ),
+                  IgnorePointer(
+                    child: CustomPaint(
+                      painter: Diagram(
+                        w,
+                        lines: lines,
+                        markers: markers,
+                        selected: selected,
+                        scale: zoom,
+                        radius: _dot.radius,
+                        moving: pos,
+                        outerValue: outerValue,
+                        transform: matrix,
+                      ),
+                    ),
+                  ),
+                  if (pos != null && size.shortestSide > 106 && (Offset.zero & size).contains(pos))
+                    PointLoupe(MatrixUtils.transformPoint(matrix, pos), size),
+                ],
+              );
+            },
+            child: widget.file == null
+                ? const SizedBox.expand()
+                : Image.file(
+                    widget.file!,
+                    fit: BoxFit.fill,
+                    cacheWidth: math.min(2000, natural.width.toInt()),
+                  ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) => FutureBuilder<Size?>(
     future: ratio,
     builder: (ctx, snap) {
-      if (snap.connectionState != ConnectionState.done) {
+      if (widget.file != null && snap.connectionState != ConnectionState.done) {
         return const SizedBox(height: 180, child: Center(child: CircularProgressIndicator()));
       }
       if (widget.file != null && snap.data == null) {
         return const Notice('De originele foto kan niet worden geopend.', warn: true);
       }
-      final t = w.spec.rule.target!;
-      natural = snap.data ?? Size(t.physicalCardWidthMm, t.physicalCardHeightMm);
+      final t = w.spec.rule.target;
+      if (snap.data == null && t == null) {
+        return const Notice('Voeg een foto toe of kies een kaarttype.');
+      }
+      final natural = widget.file != null
+          ? snap.data!
+          : Size(t!.physicalCardWidthMm, t.physicalCardHeightMm);
       return Column(
         children: [
           LayoutBuilder(
             builder: (ctx, b) {
-              final maxH = math.min(500.0, MediaQuery.sizeOf(context).height * .5);
-              size = applyBoxFit(BoxFit.contain, natural!, Size(b.maxWidth, maxH)).destination;
-              return Center(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(15),
-                  child: SizedBox.fromSize(
-                    size: size,
-                    child: InteractiveViewer(
-                      transformationController: view,
-                      maxScale: 15,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTapUp: (d) => tap(d.localPosition),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (widget.file != null)
-                              Image.file(widget.file!, fit: BoxFit.fill, cacheWidth: 1600),
-                            if (markers)
-                              ValueListenableBuilder<Matrix4>(
-                                valueListenable: view,
-                                builder: (_, v, _) => CustomPaint(
-                                  painter: Diagram(
-                                    w,
-                                    lines: lines,
-                                    selected: selected,
-                                    scale: v.getMaxScaleOnAxis(),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              );
+              final maxH = math.min(500.0, MediaQuery.sizeOf(context).height * .48);
+              size = applyBoxFit(BoxFit.contain, natural, Size(b.maxWidth, maxH)).destination;
+              return Center(child: _viewer(natural));
             },
           ),
-          if (tool != Tool.inspect) ...[
-            smallGap,
-            Notice(
-              tool == Tool.add
-                  ? 'Tik op de kaart om een punt toe te voegen.'
-                  : 'Tik op de nieuwe positie.',
-              action: () => setState(() => tool = Tool.inspect),
-              label: 'Annuleren',
-            ),
-          ],
           Wrap(
             alignment: WrapAlignment.center,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              TextButton.icon(
-                onPressed: () => setState(() {
-                  markers = true;
-                  tool = Tool.add;
-                }),
-                icon: const Icon(Icons.add_location_alt_outlined),
-                label: const Text('Punt'),
+              if (!markers || tool != Tool.inspect || _visible.isNotEmpty)
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    backgroundColor: tool == Tool.inspect
+                        ? null
+                        : Theme.of(ctx).colorScheme.primaryContainer,
+                  ),
+                  onPressed: () => setState(() {
+                    markers = true;
+                    tool = tool == Tool.inspect ? Tool.add : Tool.inspect;
+                  }),
+                  icon: Icon(tool == Tool.inspect ? Icons.add : Icons.close),
+                  label: Text(tool == Tool.inspect ? 'Punt' : 'Stop'),
+                ),
+              IconButton(
+                tooltip: 'Uitzoomen',
+                onPressed: () => _magnify(.5),
+                icon: const Icon(Icons.remove_circle_outline),
+              ),
+              ValueListenableBuilder<Matrix4>(
+                valueListenable: view,
+                builder: (ctx, v, _) => TextButton(
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(50, 48),
+                  ),
+                  onPressed: () => view.value = Matrix4.identity(),
+                  child: Tooltip(
+                    message: 'Volledige kaart',
+                    child: Text('${(_zoom * 100).round()}%'),
+                  ),
+                ),
               ),
               IconButton(
                 tooltip: 'Inzoomen',
-                onPressed: () {
-                  final target = Coordinates(
-                    w,
-                    size,
-                  ).physical(view.toScene(size.center(Offset.zero)));
-                  focus(
-                    target.dx,
-                    target.dy,
-                    zoom: math.min(15, view.value.getMaxScaleOnAxis() * 2),
-                    id: selected,
-                  );
-                },
-                icon: const Icon(Icons.zoom_in),
+                onPressed: () => _magnify(2),
+                icon: const Icon(Icons.add_circle_outline),
               ),
               IconButton(
-                tooltip: 'Volledige kaart',
-                onPressed: () => view.value = Matrix4.identity(),
-                icon: const Icon(Icons.zoom_out_map),
+                tooltip: 'Lagen en puntgrootte',
+                onPressed: () => showModalBottomSheet<void>(
+                  context: context,
+                  useSafeArea: true,
+                  showDragHandle: true,
+                  builder: (_) => _Layers(this),
+                ),
+                icon: const Icon(Icons.layers_outlined),
               ),
-              if (widget.file != null)
-                IconButton(
-                  tooltip: 'Ringlijnen',
-                  isSelected: lines,
-                  onPressed: () => setState(() {
-                    markers = true;
-                    lines = !lines;
-                  }),
-                  icon: const Icon(Icons.layers_outlined),
-                ),
-              if (widget.file != null)
-                IconButton(
-                  tooltip: markers ? 'Alleen foto' : 'Markeringen tonen',
-                  onPressed: () => setState(() {
-                    markers = !markers;
-                    tool = Tool.inspect;
-                  }),
-                  icon: Icon(markers ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-                ),
             ],
           ),
+          if (!markers || tool != Tool.inspect)
+            Text(
+              !markers
+                  ? 'Punten verborgen · tik op + Punt om door te gaan.'
+                  : tool == Tool.move
+                  ? 'Tik op de nieuwe positie.'
+                  : 'Elke tik voegt toe, ook naast een ander punt.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
         ],
       );
     },
   );
-}
-
-class AlignmentScreen extends StatefulWidget {
-  const AlignmentScreen(this.photo, this.work, {super.key});
-  final File photo;
-  final Work work;
-  @override
-  State<AlignmentScreen> createState() => _AlignmentState();
-}
-
-class _AlignmentState extends State<AlignmentScreen> {
-  final points = <g.NormalizedPoint>[];
-  Json? result;
-  static const labels = ['linksboven', 'rechtsboven', 'rechtsonder', 'linksonder'];
-  String? error;
-  void add(Offset p, Size size) {
-    if (points.length >= 4) return;
-    setState(() {
-      error = null;
-      points.add(g.NormalizedPoint(p.dx / size.width, p.dy / size.height));
-      if (points.length == 4) {
-        try {
-          result = manualAlignment(widget.work, points);
-        } catch (_) {
-          error = 'Ongeldige vierhoek. Pas de hoeken aan.';
-        }
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = widget.work.spec.rule.target!;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Kaart uitlijnen')),
-      bottomNavigationBar: ActionBar(
-        child: FilledButton(
-          onPressed: result == null ? null : () => Navigator.pop(context, result),
-          child: const Text('Schaal en ringen kloppen'),
-        ),
-      ),
-      body: SafeArea(
-        child: ListView(
-          padding: pad,
-          children: [
-            Text(
-              points.length == 4
-                  ? 'Controleer de ringlijnen'
-                  : 'Tik op de hoek ${labels[points.length]}',
-              style: heading,
-            ),
-            smallGap,
-            Text(
-              '${widget.work.spec.rule.name} · ${formatNumber(t.physicalCardWidthMm)} × ${formatNumber(t.physicalCardHeightMm)} mm',
-            ),
-            gap,
-            InteractiveViewer(
-              maxScale: 10,
-              child: Stack(
-                children: [
-                  Image.file(widget.photo, cacheWidth: 1500),
-                  Positioned.fill(
-                    child: LayoutBuilder(
-                      builder: (ctx, box) => GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTapUp: (d) => add(d.localPosition, box.biggest),
-                        child: Stack(
-                          children: [
-                            if (result != null)
-                              Positioned.fill(
-                                child: CustomPaint(
-                                  painter: Diagram(
-                                    Work(
-                                      widget.work.spec,
-                                      photo: widget.work.photo,
-                                      anchor: result,
-                                      turns: widget.work.turns,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            for (final (i, p) in points.indexed)
-                              Positioned(
-                                left: p.x * box.maxWidth - 10,
-                                top: p.y * box.maxHeight - 10,
-                                child: CircleAvatar(
-                                  radius: 10,
-                                  backgroundColor: ochre,
-                                  child: Text(
-                                    '${i + 1}',
-                                    style: const TextStyle(color: ink, fontSize: 12),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            gap,
-            if (error != null) Notice(error!, warn: true),
-            Pair(
-              OutlinedButton(
-                onPressed: points.isEmpty
-                    ? null
-                    : () => setState(() {
-                        points.removeLast();
-                        result = null;
-                        error = null;
-                      }),
-                child: const Text('Laatste terug'),
-              ),
-              OutlinedButton(
-                onPressed: () => setState(() {
-                  points.clear();
-                  result = null;
-                  error = null;
-                }),
-                child: const Text('Opnieuw'),
-              ),
-            ),
-            gap,
-            const Notice(
-              'Gebruik alle vier de papierhoeken in de volgorde van de kaart. Kloppen de afmetingen of ringen niet? Bewaar de foto en voer een bekend resultaat handmatig in.',
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }

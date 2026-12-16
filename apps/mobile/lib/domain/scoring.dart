@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:shooting_companion_photo_geometry/photo_geometry.dart';
 import 'package:shooting_companion_scoring/scoring.dart';
 
 import 'models.dart';
@@ -5,22 +8,26 @@ import 'models.dart';
 export 'package:shooting_companion_scoring/scoring.dart' show ScoredImpact;
 
 Outcome manualResult(Work w) {
+  if (w.perPoint) {
+    return w.pointResult ??
+        (throw const FormatException('Vul de punten aan. BR50 vraagt één waarde per vak.'));
+  }
   int? read(String field, {bool required = false}) {
     if (field.trim().isEmpty && !required) return null;
-    final value = int.tryParse(field.trim());
+    final value = int.tryParse(field.trim(), radix: 10);
     if (value == null) {
-      throw const FormatException('Vul de score en het maximum in met gehele getallen.');
+      throw const FormatException('Vul een score in. Gebruik alleen gehele getallen.');
     }
     return value;
   }
 
   final score = Outcome(
     read(w.total, required: true)!,
-    w.spec.rule.isBr ? 250 : read(w.maximum, required: true)!,
+    w.spec.rule.isBr ? 250 : read(w.maximum) ?? w.inferredMaximum,
     read(w.count),
     read(w.x),
   );
-  score.validate(br: w.spec.rule.isBr);
+  score.validate(br: w.spec.rule.isBr, allowUnknownMaximum: w.allowsUnknownMaximum);
   return score;
 }
 
@@ -28,7 +35,8 @@ ScoreResult? details(Work w) {
   if (!w.spec.measurable || !w.aligned || w.status == PhotoState.blocked || w.accepted.isEmpty) {
     return null;
   }
-  final target = w.spec.rule.target!;
+  final target = w.spec.scoringTarget!;
+  final crop = w.partial ? ProjectiveTransform(List<double>.from(w.anchor!['matrix'])) : null;
   for (final m in w.accepted) {
     if (m.count < 1 ||
         m.count > 1000 ||
@@ -45,10 +53,34 @@ ScoreResult? details(Work w) {
                 : target.bullAt(m.x, m.y, recordOnly: true)?.id != m.bull))) {
       return null;
     }
+    if (crop != null && !m.miss) {
+      final x = m.sourceX, y = m.sourceY;
+      if (x == null ||
+          y == null ||
+          !x.isFinite ||
+          !y.isFinite ||
+          x < 0 ||
+          y < 0 ||
+          x > 1 ||
+          y > 1 ||
+          crop.apply(TransformPoint(x, y)).distanceTo(TransformPoint(m.x, m.y)) > .02) {
+        return null;
+      }
+    }
   }
   return ScoreEngine.score(
     target: target,
-    impacts: w.accepted.map((m) => m.impact),
+    impacts: w.accepted.map((m) {
+      if (!w.partial || m.miss) return m.impact;
+      // The uncertainty from the observed ring grows away from the centre.
+      final relative = (w.anchor!['relativeError'] as num).toDouble();
+      return m.impact.copyWith(
+        positionalUncertaintyMm: math.max(
+          m.uncertaintyMm ?? 0,
+          1 + math.sqrt(m.x * m.x + m.y * m.y) * relative,
+        ),
+      );
+    }),
     projectileDiameterMm: w.spec.rule.gauge!,
   );
 }
@@ -118,7 +150,11 @@ Revision reviewed(Work source) {
 }
 
 String? expectedWarning(Work w) {
-  final n = w.manual ? int.tryParse(w.count) : w.accepted.fold<int>(0, (sum, m) => sum + m.count);
+  final n = w.manual
+      ? w.perPoint
+            ? w.entries.length
+            : int.tryParse(w.count)
+      : w.accepted.fold<int>(0, (sum, m) => sum + m.count);
   if (w.spec.count == null || n == null || n == w.spec.count) return null;
   return '$n geregistreerd · ${w.spec.count} verwacht. Het verschil blijft open.';
 }

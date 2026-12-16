@@ -53,7 +53,11 @@ void main() {
     book = Logbook(dir, background: false);
     await book.initialize();
     fake = Fake();
-    queue = ProcessingQueue(book, analyzer: fake);
+    queue = ProcessingQueue(
+      book,
+      analyzer: fake,
+      probe: (_) async => {'profile': 'precision', 'flags': []},
+    );
   }
 
   setUp(() async {
@@ -128,14 +132,101 @@ void main() {
     expect(fake.peak, 1);
     expect(book.cards.every((c) => c.job == null && c.attempts.length == 1), isTrue);
   });
-  test('different profile and opt-out do not start a job', () async {
+  test('Opt-out and unknown paper type do not start a job', () async {
     await book.setPref('experimental', false);
+    await queue.intake(sheet);
+    await queue.idle;
     await queue.schedule(sheet);
     expect(sheet.job, isNull);
     await book.setPref('experimental', true);
-    sheet.work.spec.measure = '';
+    sheet.work.spec.rule = Rule.unknown;
     await queue.schedule(sheet);
     expect(sheet.job, isNull);
     expect(fake.running.isCompleted, isFalse);
+  });
+
+  test('With no analysis preference, resume keeps the photo and skips pending checks', () async {
+    await book.setPref('experimental', null);
+    sheet.inspecting = true;
+    await book.save(sheet, edited: false);
+    await queue.resume();
+    await queue.idle;
+    await book.load();
+    final stored = book.cards.single;
+    expect(stored.inspecting, isFalse);
+    expect(stored.printChecks, isEmpty);
+    expect(stored.attempts, isEmpty);
+    expect(stored.work.photo, sheet.work.photo);
+    expect(await book.media(stored.work.photo!).exists(), isTrue);
+  });
+
+  test('Turning off the experiment prevents a late failed attempt from raising an alert', () async {
+    fake.fail = true;
+    await queue.schedule(sheet);
+    await fake.running.future;
+    await book.setPref('experimental', false);
+    fake.finish.complete();
+    await queue.idle;
+    expect(sheet.attempts, isEmpty);
+    expect(sheet.job, isNull);
+    expect(sheet.work.status, PhotoState.waiting);
+  });
+
+  test('Fresh photo can receive a suggestion without automatic confirmation', () async {
+    final spec = sheet.work.spec;
+    spec
+      ..measure = ''
+      ..rule = Rule.unknown;
+    fake.finish.complete();
+    await queue.intake(sheet);
+    await queue.idle;
+    expect(sheet.work.spec.rule, Rule.precision);
+    expect(sheet.work.spec.measure, '');
+    expect(sheet.work.log.any((e) => e['action'] == 'kaarttype voorgesteld'), isTrue);
+    expect(sheet.work.marks.single.choice, Choice.proposed);
+    expect(sheet.active, isNull);
+    await book.load();
+    expect(book.cards.single.work.spec.rule, Rule.precision);
+    expect(book.cards.single.active, isNull);
+  });
+
+  test('A different selected paper profile is never replaced by a suggestion', () async {
+    sheet.work.spec.rule = Rule.rapid;
+    fake.finish.complete();
+    await queue.intake(sheet);
+    await queue.idle;
+    expect(sheet.work.spec.rule, Rule.rapid);
+    expect(sheet.attempts, isEmpty);
+    expect(fake.running.isCompleted, isFalse);
+  });
+
+  test('Mixed input needs a deliberate scan and keeps its measurement choice', () async {
+    sheet.work.spec.measure = Spec.mixed;
+    fake.finish.complete();
+    await queue.intake(sheet);
+    await queue.idle;
+    expect(sheet.attempts, isEmpty);
+    expect(fake.running.isCompleted, isFalse);
+    await queue.schedule(sheet);
+    await queue.idle;
+    expect(sheet.attempts.single.proposal?.total, 10);
+    expect(sheet.work.spec.measure, Spec.mixed);
+    expect(sheet.active, isNull);
+  });
+
+  test('An edit made during the print check preempts suggestions', () async {
+    final gate = Completer<Json>();
+    queue = ProcessingQueue(book, analyzer: fake, probe: (_) => gate.future);
+    sheet.work.spec.rule = Rule.unknown;
+    fake.finish.complete();
+    await queue.intake(sheet);
+    sheet.work.spec.distance = '25';
+    await book.save(sheet);
+    gate.complete({'profile': 'precision', 'flags': []});
+    await queue.idle;
+    expect(sheet.work.spec.rule, Rule.unknown);
+    expect(sheet.work.spec.distance, '25');
+    expect(sheet.attempts, isEmpty);
+    expect(sheet.printChecks, hasLength(1));
   });
 }

@@ -11,6 +11,8 @@ import '../reporting/reports.dart';
 class LogApp extends StatelessWidget {
   const LogApp(this.book, {super.key});
   final Logbook book;
+  static final _light = logTheme(Brightness.light);
+  static final _dark = logTheme(Brightness.dark);
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: book,
@@ -20,8 +22,8 @@ class LogApp extends StatelessWidget {
       locale: const Locale('nl'),
       supportedLocales: const [Locale('nl')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: logTheme(Brightness.light),
-      darkTheme: logTheme(Brightness.dark),
+      theme: _light,
+      darkTheme: _dark,
       themeMode: ThemeMode.values.byName(book.prefs['theme'] ?? 'system'),
       home: Shell(book),
     ),
@@ -63,7 +65,11 @@ class _ShellState extends State<Shell> {
     });
   }
 
-  void open(int i) => setState(() => page = i);
+  void open(int i) {
+    if (i == page) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    setState(() => page = i);
+  }
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -98,15 +104,15 @@ class _ShellState extends State<Shell> {
             child: switch (page) {
               0 => Journal(
                 book,
-                () => setState(() {
+                () {
                   history.clear();
-                  page = 1;
-                }),
-                () => setState(() {
+                  open(1);
+                },
+                () {
                   history.clear();
                   history.open = true;
-                  page = 1;
-                }),
+                  open(1);
+                },
               ),
               1 => HistoryScreen(book, filter: history),
               _ => AnalysisScreen(book, filter: analysis),

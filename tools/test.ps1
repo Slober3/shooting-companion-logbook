@@ -28,6 +28,7 @@ foreach($package in 'domain','target_profiles','scoring','photo_geometry','visio
                 if($Emulator -notmatch '^emulator-\d+$') {throw 'Gebruik een lege testemulator.'}
                 & "$PSScriptRoot/test-native.ps1" -Emulator $Emulator
                 Invoke-LogbookCheck flutter @('test','--no-pub','--reporter','expanded','integration_test/offline_test.dart','-d',$Emulator)
+                Invoke-LogbookCheck flutter @('test','--no-pub','--reporter','expanded','integration_test/partial_test.dart','-d',$Emulator)
             }
         }
     } finally {Pop-Location}

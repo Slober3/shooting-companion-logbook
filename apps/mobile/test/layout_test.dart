@@ -113,7 +113,7 @@ void main() {
     expect(find.textContaining('Voeg een kaart toe'), findsOneWidget);
     await t.tap(find.byTooltip('Instellingen'));
     await t.pumpAndSettle();
-    expect(find.text('Experimentele fotovoorstellen'), findsOneWidget);
+    expect(find.text('Foto’s automatisch analyseren'), findsOneWidget);
     expect(t.takeException(), isNull);
   });
   testWidgets('Review queue shows progress and uses the correct final action', (t) async {
@@ -174,7 +174,6 @@ void main() {
       expect(t.takeException(), isNull);
     }
 
-    await tap(find.text('Punt'));
     await tap(viewer);
     final id = card.work.marks.single.id;
     expect(card.work.marks.single.x, closeTo(0, .1));

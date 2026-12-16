@@ -12,6 +12,7 @@ import '../domain/scoring.dart';
 import '../data/logbook.dart';
 import '../media/photos.dart';
 import 'paper.dart';
+import 'partial.dart';
 
 String issueName(VisionQualityIssueCode code) => switch (code) {
   VisionQualityIssueCode.blurred => 'Onscherpte',
@@ -62,6 +63,12 @@ Json manualAlignment(Work work, List<g.NormalizedPoint> points) {
 }
 
 void alignWork(Work work, Json anchor) {
+  if (anchor['method'] == 'cirkel' &&
+      (!validCircleAlignment(work.spec.rule, anchor) ||
+          work.photo != anchor['hash'] ||
+          work.turns != anchor['turns'])) {
+    throw const FormatException('Controleer de schaal van deze foto opnieuw.');
+  }
   final matrix = g.ProjectiveTransform(List<double>.from(anchor['matrix']));
   final old = work.anchor == null
       ? null
@@ -72,6 +79,8 @@ void alignWork(Work work, Json anchor) {
         : old?.apply(g.TransformPoint(m.x, m.y));
     if (src == null) throw const FormatException('Deze markering heeft geen fotopositie.');
     final q = matrix.apply(src);
+    m.sourceX = src.x;
+    m.sourceY = src.y;
     m.x = q.x;
     m.y = q.y;
     m.bull = work.spec.rule.target!.bullAt(m.x, m.y)?.id;
@@ -81,9 +90,14 @@ void alignWork(Work work, Json anchor) {
     }
   }
   work.anchor = anchor;
-  work.record('uitlijning aanpassen');
+  work.record(work.partial ? 'deelfoto uitgelijnd' : 'uitlijning aanpassen');
   work.refresh();
 }
+
+// A cropped Rapid Fire fixture produced spurious proposals. Keep that
+// combination manual even for opted-in users and after a queued restart.
+bool supportsProposals(Work w) =>
+    w.spec.measurable && (!w.partial || w.spec.rule.key == 'precision');
 
 abstract interface class Analyzer {
   Future<Attempt> analyzePhoto(String id, Work w, File image);
@@ -94,20 +108,43 @@ class LocalAnalyzer implements Analyzer {
   final VisionAnalyzer engine;
   @override
   Future<Attempt> analyzePhoto(String id, Work w, File image) async {
-    if (!w.spec.measurable || w.photo == null) {
+    if (!supportsProposals(w) || w.photo == null) {
       throw const FormatException('Geen ondersteund profiel of foto.');
     }
     final watch = Stopwatch()..start();
     final t = w.spec.rule.target!;
     final a = w.anchor;
+    final partial = w.partial;
+    final window = !partial
+        ? t
+        : w.aligned
+        ? visibleWindow(t, a!)
+        : null;
+    if (window == null) {
+      return Attempt(
+        id: id,
+        at: now(),
+        photo: w.photo!,
+        spec: w.spec.copy(),
+        elapsed: watch.elapsedMilliseconds,
+        engine: 'Deelfoto · controle middenvlak',
+        issues: ['Onvoldoende zichtbare ringen'],
+        marks: [],
+        anchor: a == null ? null : cloneJson(a),
+        previous: w.json(),
+        evidence: {'turns': w.turns},
+        failure: 'Voor automatisch zoeken moeten twee ringen volledig zichtbaar zijn. Duid punten zelf aan.',
+      );
+    }
     final r = await engine.analyze(
       AnalyzeTargetRequest(
         jobId: id,
         imagePath: image.path,
-        targetProfileSnapshot: t,
+        targetProfileSnapshot: window,
+        // A print-space search scale, independent of the selected scoring rule.
         projectileDiameterMm: w.spec.rule.gauge!,
         processingOptions: const VisionProcessingOptions(minimumLongSidePx: 1200),
-        optionalManualAlignment: a != null && a['method'] == 'handmatig' && w.aligned
+        optionalManualAlignment: a != null && (a['method'] == 'handmatig' || partial) && w.aligned
             ? VisionManualAlignment(
                 orderedSourceCornersNormalized: rows(a['corners'], VisionPoint.fromJson),
                 sourceNormalizedToCardMmHomography: List<double>.from(a['matrix']),
@@ -117,22 +154,30 @@ class LocalAnalyzer implements Analyzer {
     );
     final issues = validatePhoto(r);
     final reg = r.registrationResult;
+    final fits = !partial || registrationFits(a!, reg, r.diagnosticMetrics['ring_support']);
+    if (!fits && !issues.contains('Controleer kaarttype en schaal')) {
+      issues.add('Controleer kaarttype en schaal');
+    }
     final success =
+        fits &&
+        !(partial && w.marks.isNotEmpty && r.candidateImpacts.isEmpty) &&
         reg.status == VisionRegistrationStatus.registered &&
         reg.orderedSourceCornersNormalized.length == 4 &&
         r.status == VisionAnalysisStatus.completed &&
         reg.sourceNormalizedToCardMmHomography != null &&
         r.qualityAssessment.status != VisionQualityStatus.rejected;
-    final Json? anchor = success
-        ? {
+    final Json? anchor = !success
+        ? null
+        : partial
+        ? cloneJson(a!)
+        : {
             'method': a?['method'] == 'handmatig' ? 'handmatig' : 'automatisch',
             'hash': w.photo,
             'turns': w.turns,
             'rule': w.spec.rule.version,
             'matrix': reg.sourceNormalizedToCardMmHomography,
             'corners': reg.orderedSourceCornersNormalized.map((p) => p.toJson()).toList(),
-          }
-        : null;
+          };
     final marks = <Mark>[];
     if (success) {
       for (final p in r.candidateImpacts) {
@@ -197,17 +242,27 @@ class LocalAnalyzer implements Analyzer {
       photo: w.photo!,
       spec: w.spec.copy(),
       elapsed: watch.elapsedMilliseconds,
-      engine: 'OpenCV 4.14 · ${r.engineVersion} · controle 2',
+      engine: partial
+          ? 'OpenCV 4.14 · ${r.engineVersion} · middenvlak 1'
+          : 'OpenCV 4.14 · ${r.engineVersion} · controle 2',
       issues: issues,
       marks: marks,
-      anchor: anchor,
+      anchor: partial ? cloneJson(a!) : anchor,
       proposal: success ? calculateScore(preview) : null,
-      evidence: {...object(r.toJson()), 'turns': w.turns},
+      evidence: {
+        ...object(r.toJson()),
+        'turns': w.turns,
+        if (partial) 'windowSideMm': a!['sideMm'],
+      },
       previous: previous,
       failure: success
           ? null
           : issues.contains('Te weinig detail')
           ? 'De foto heeft te weinig detail.'
+          : partial
+          ? !fits
+                ? 'De ringen komen niet voldoende overeen. Controleer de schaal of vul zelf een score in.'
+                : 'Geen nieuwe voorstellen. Je huidige punten blijven staan.'
           : 'Geen betrouwbare uitlijning. Controleer het kaarttype of kies de vier hoeken.',
     );
   }
@@ -238,11 +293,21 @@ class ProcessingQueue {
   Future<void> intake(Sheet c) async {
     final hash = c.work.photo;
     if (hash == null || _checking.contains(c) || c.job != null) return;
+    if (!book.photoAnalysisEnabled) {
+      await _finishWithoutCheck(c);
+      return;
+    }
     if (!c.inspecting) {
       c.inspecting = true;
       await book.save(c, edited: false);
     }
     _inspect(c);
+  }
+
+  Future<void> _finishWithoutCheck(Sheet c) async {
+    if (!c.inspecting || !identical(book.data.cards[c.id], c)) return;
+    c.inspecting = false;
+    await book.save(c, edited: false);
   }
 
   void _inspect(Sheet c) {
@@ -254,6 +319,7 @@ class ProcessingQueue {
     _tail = _tail
         .then((_) async {
           if (!identical(book.data.cards[id], c)) return;
+          if (!book.photoAnalysisEnabled) return _finishWithoutCheck(c);
           Json data;
           try {
             data = await PhotoStore(book).checkPrint(hash!, turns, probe);
@@ -265,21 +331,33 @@ class ProcessingQueue {
             };
           }
           if (!identical(book.data.cards[id], c)) return;
+          if (!book.photoAnalysisEnabled) return _finishWithoutCheck(c);
           final changed = c.work.photo != null && (c.work.photo != hash || c.work.turns != turns);
           c.inspecting = changed;
           if (hash != null && c.photos.contains(hash)) {
             c.storeCheck({...data, 'photo': hash, 'turns': turns, 'at': now()});
           }
-          await book.save(c, edited: false);
-          if (changed) return;
           final suggested = suggestion(c);
-          if (c.generation == generation &&
+          final work = c.work;
+          if (!changed &&
+              c.generation == generation &&
               c.untouchedPhoto &&
+              work.spec.measure.trim() != Spec.mixed &&
+              !work.log.any((e) => e['action'].toString().startsWith('foto uit ZIP')) &&
               !c.filed &&
-              !(data['flags'] as List? ?? const []).any((f) => f == 'failed' || f == 'turn') &&
-              (suggested == null || suggested == c.work.spec.rule)) {
-            await schedule(c);
+              !(data['flags'] as List? ?? const []).any((f) => f == 'failed' || f == 'turn')) {
+            if (!work.spec.rule.known && suggested != null) {
+              work.spec.rule = suggested;
+              work.record('kaarttype voorgesteld');
+            }
+            if (work.spec.measurable && (suggested == null || suggested == work.spec.rule)) {
+              // Save inspection, provisional profile and pending job together.
+              // A restart between the two analysis stages can now resume it.
+              await schedule(c);
+              return;
+            }
           }
+          await book.save(c, edited: false);
         })
         .catchError((Object error, StackTrace stack) {
           c.inspecting = false;
@@ -292,17 +370,18 @@ class ProcessingQueue {
   }
 
   Future<void> schedule(Sheet c) async {
-    if (!book.experimental ||
-        !c.work.spec.measurable ||
+    if (!book.photoAnalysisEnabled ||
+        !supportsProposals(c.work) ||
         c.work.photo == null ||
         c.job != null ||
         c.inspecting ||
         c.filed) {
       return;
     }
-    c.job = newId();
+    final pending = newId();
+    c.job = pending;
     await book.save(c, edited: false);
-    _enqueue(c);
+    if (identical(book.data.cards[c.id], c) && c.job == pending) _enqueue(c);
   }
 
   Future<void> resume() async {
@@ -312,7 +391,7 @@ class ProcessingQueue {
         continue;
       }
       if (c.job == null) continue;
-      if (book.experimental && c.work.spec.measurable && c.work.photo != null) {
+      if (book.photoAnalysisEnabled && supportsProposals(c.work) && c.work.photo != null) {
         _enqueue(c);
       } else {
         c.job = null;
@@ -334,7 +413,7 @@ class ProcessingQueue {
     _tail = _tail
         .then((_) async {
           if (!current()) return;
-          if (!book.experimental) {
+          if (!book.photoAnalysisEnabled) {
             c.job = null;
             await book.save(c, edited: false);
             return;
@@ -353,6 +432,7 @@ class ProcessingQueue {
               spec: work.spec.copy(),
               elapsed: timer.elapsedMilliseconds,
               engine: 'Lokale fotocontrole',
+              anchor: work.partial ? cloneJson(work.anchor!) : null,
               issues: [e is FormatException ? 'Onleesbare foto' : 'Analyse mislukt'],
               failure: e is FormatException
                   ? e.message
@@ -362,10 +442,17 @@ class ProcessingQueue {
             );
           }
           if (book.data.cards[c.id] != c) return;
+          if (!book.photoAnalysisEnabled) {
+            if (current()) {
+              c.job = null;
+              await book.save(c, edited: false);
+            }
+            return;
+          }
           c.attempts.add(result);
           if (current()) {
             c.job = null;
-            if (book.experimental && result.failure == null) {
+            if (result.failure == null) {
               c.work
                 ..anchor = result.anchor
                 ..trial = result.id

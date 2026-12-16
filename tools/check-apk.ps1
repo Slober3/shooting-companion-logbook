@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)][string]$Apk,
     [string]$BuildTools = "$env:ANDROID_HOME/build-tools/36.0.0",
     [string]$Llvm = "$env:ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/windows-x86_64/bin",
-    [string]$ExpectedVersion = '0.1.0',
+    [string]$ExpectedVersion = '0.2.0',
     [string]$ExpectedCertificate
 )
 $ErrorActionPreference = 'Stop'
@@ -21,7 +21,7 @@ if ($LASTEXITCODE -or !($badge -match "^package: name='app\.shootingcompanion\.l
 }
 $badge | Where-Object { $_ -match '^(package:|sdkVersion|targetSdkVersion|native-code|uses-permission)' }
 $permissions = & "$BuildTools/aapt.exe" dump permissions $absolute
-if ($LASTEXITCODE -or $permissions -match 'android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|CAMERA|MANAGE_EXTERNAL_STORAGE|READ_EXTERNAL_STORAGE|READ_MEDIA|WRITE_EXTERNAL_STORAGE)') {
+if ($LASTEXITCODE -or !($permissions -match 'android\.permission\.CAMERA') -or $permissions -match 'android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|RECORD_AUDIO|MANAGE_EXTERNAL_STORAGE|READ_EXTERNAL_STORAGE|READ_MEDIA|WRITE_EXTERNAL_STORAGE)') {
     throw 'Onverwachte netwerk- of bestandstoegang.'
 }
 $manifest = & "$BuildTools/aapt.exe" dump xmltree $absolute AndroidManifest.xml

@@ -1,5 +1,24 @@
 # Acceptatie van Shooting Companion Logboek
 
+## Invoer en interactie voor 0.2.0
+
+| Test | Vereiste |
+|---|---|
+| INV-01 | Eén tik op Aanduiden opent een kaart zonder vraag naar een profiel. Terug vanuit een onaangeraakte kaart laat geen lege beurt achter. |
+| INV-02 | Per punt telt iedere waarde één keer. Een correctie vervangt het actieve resultaat. |
+| BEU-01 | Start, einde, onderbreking en heropenen blijven behouden. Oude records zonder begin krijgen geen fictieve duur. |
+| BEU-02 | De klok kan over middernacht lopen. Een wijziging van de administratieve dag wist een onjuiste automatische tijd. |
+| UI-01 | Geen boven- of onderrand bij de uitgeklapte opties. Minimaal 8 logische pixels vrije ruimte rond Discipline in licht en donker bij 100% en 200%. |
+| UI-02 | Zoomen en scrollen voegen geen punt toe. Posities zonder schaal mogen met lege score bewaard worden. |
+| IMG-06 | Camera vraagt pas toestemming na keuze. Kader Kaart, Deel en Uit veranderen geen opgeslagen pixels. Een onderbroken reeks behoudt afgeronde opnamen. |
+| UI-03 | Beurt afsluiten en direct een kaart starten | De melding sluit bij navigatie en verdwijnt ook vanzelf na zes seconden |
+| VIS-19 | Automatische voorstellen standaard uit. Deelfoto van Rapid Fire blijft handmatig, ook na opt-in. |
+| EXP-02 | CSV bevat start, einde, nettoduur en pauzes per beurt. Elke bevestigde kaart krijgt één regel. |
+
+De [uitvoering en resterende toestelproeven](docs/VALIDATIE.md) worden apart bijgehouden.
+
+## Vrijgavecriteria
+
 Deze grenzen zijn vooraf gekozen voor een volgende vrijgave. De kolom met bewijs hoort in [VALIDATIE.md](docs/VALIDATIE.md). De aanwezigheid van een test betekent op zichzelf geen goedkeuring. Een ontwikkel-APK kan voor evaluatie worden gedeeld met expliciete beperkingen.
 
 ## Functionele matrix
@@ -20,7 +39,7 @@ Deze grenzen zijn vooraf gekozen voor een volgende vrijgave. De kolom met bewijs
 | ZIP-02/03 | Fout voor commit, overgeslagen opname, herhaalde import | Geen half logboek, andere beurten intact, herhaling telt niets dubbel |
 | ZIP-04/05 | Alleen de geselecteerde open foto’s archiveren, ongedaan maken en heropenen | Geen score, verlies of duplicaat. Latere wijzigingen blokkeren een achterhaalde opdracht voor de hele selectie |
 | REV-01 | Toevoegen, verplaatsen, uitsluiten, undo en inzoomen | Eenduidige posities, terugkeer na herstart |
-| REV-02/03 | Ander verwacht aantal, overlap en lege vakken | Alleen waarschuwing, geen verzonnen punten, missers of multipliciteit |
+| REV-02/03 | Overlap en lege vakken | Geen vooraf opgegeven aantal, geen verzonnen punten, missers of multipliciteit |
 | REV-04 | Handmatig resultaat bij onbesliste foto | Eén bevestigd totaal met onafhankelijke fotostatus |
 | REV-05 | Heranalyse, late taak en profielwijziging | Vroegere resultaten leesbaar, geen overschrijving van recentere wijzigingen |
 | REV-06 | Alleen foto bewaren, heropenen en dan resultaat bevestigen | Eerst geen CSV-regel, vervolgens één |

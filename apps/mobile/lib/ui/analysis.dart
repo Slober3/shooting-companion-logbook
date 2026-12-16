@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'common.dart';
 import 'history.dart';
 import 'review.dart';
+import 'review/group.dart';
+import 'journal/visit_time.dart';
 import '../reporting/reports.dart';
 
 class AnalysisScreen extends StatefulWidget {
@@ -24,6 +26,10 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     final groups = reports.groups;
     final selected = groups.containsKey(cohort) ? cohort : groups.keys.firstOrNull;
     final trend = groups[selected];
+    final visible = history.results;
+    final visits = {for (final e in history.entries) e.visit};
+    final stamp = DateTime.now();
+    final times = visits.map((v) => v.durationAt(stamp)).whereType<Duration>().toList();
     return ListView(
       padding: pad,
       children: [
@@ -36,11 +42,35 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                 : 'Geen kaarten voor deze selectie. Probeer andere filters.',
           ),
         if (history.entries.isNotEmpty) ...[
-          if (trend == null)
-            const Notice(
-              'Nog geen vergelijkbare scores. Bevestig een resultaat en vul kaarttype, afstand en scoreprofiel in. Bij een eigen kaart is ook het aantal nodig.',
-            )
-          else ...[
+          Panel(
+            inset: 4,
+            child: ListTile(
+              title: Text(
+                [
+                  plural(visits.length, 'beurt', 'beurten'),
+                  plural(history.entries.length),
+                ].join(' · '),
+              ),
+              subtitle: Text(
+                [
+                  plural(history.confirmed.length, 'score', 'scores'),
+                  if (visible.length > history.confirmed.length)
+                    '${visible.length - history.confirmed.length} met alleen posities',
+                  if (times.isNotEmpty)
+                    timeSpan(times.fold(Duration.zero, (a, b) => a + b)) +
+                        (times.length == visits.length
+                            ? ''
+                            : ' voor ${plural(times.length, 'beurt', 'beurten')}'),
+                ].join(' · '),
+              ),
+              onTap: visible.isEmpty
+                  ? null
+                  : () => showPage(context, CardList(book, visible, title: 'Scores en posities')),
+              trailing: visible.isEmpty ? null : const Icon(Icons.chevron_right),
+            ),
+          ),
+          smallGap,
+          if (trend != null) ...[
             if (groups.length > 1)
               OutlinedButton.icon(
                 onPressed: () async {
@@ -59,18 +89,33 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
               ),
             smallGap,
             TrendPanel(book, trend, key: ValueKey(selected)),
-            if (trend.visits > 1) ...[
-              smallGap,
-              CompareVisits(book, trend, key: ValueKey('compare-$selected')),
-            ],
           ],
-          if (reports.missing > 0) ...[
-            smallGap,
-            Text(
-              'Buiten het verloop · ${reports.mixed} gemengd of onbekend en ${reports.missing - reports.mixed} onvolledig. Alle bevestigde scores staan in Historiek.',
-              style: Theme.of(context).textTheme.bodySmall,
+          if (visible.isNotEmpty) ...[
+            gap,
+            Row(
+              children: [
+                const Expanded(child: Text('Laatste kaarten', style: heading)),
+                if (visible.length > 3)
+                  TextButton(
+                    onPressed: () =>
+                        showPage(context, CardList(book, visible, title: 'Scores en posities')),
+                    child: const Text('Alles'),
+                  ),
+              ],
             ),
+            smallGap,
+            Panel(
+              inset: 2,
+              child: Column(children: [for (final e in visible.take(3)) _RecentCard(book, e)]),
+            ),
+          ] else
+            const Notice('Bewaar een score of markeer de posities op een foto.'),
+          if (trend != null && trend.visits > 1) ...[
+            smallGap,
+            CompareVisits(book, trend, key: ValueKey('compare-$selected')),
           ],
+        ],
+        if (history.entries.isNotEmpty && book.photoAnalysisEnabled) ...[
           gap,
           const Text('Fotocontrole', style: heading),
           smallGap,
@@ -241,7 +286,6 @@ class TrendPanel extends StatelessWidget {
           Text('SCOREVERLOOP', style: eyebrow.copyWith(color: colors.primary)),
           smallGap,
           Text(trend.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-          Text(spec.rule.edition, style: Theme.of(context).textTheme.bodySmall),
           gap,
           Text(pct(trend.percent), style: scoreStyle),
           Text(
@@ -270,9 +314,18 @@ class TrendPanel extends StatelessWidget {
             label: const Text('Bekijk kaarten'),
           ),
           smallGap,
-          const Text(
-            'Eén punt per kaart, in volgorde van de beurten. Het percentage is de som van de scores gedeeld door de som van de maxima.',
-            style: TextStyle(fontSize: 13),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            shape: const Border(),
+            title: const Text('Hoe is dit berekend?'),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Elk punt staat voor één kaart. Het percentage is de som van de scores gedeeld door de som van de maxima.',
+              ),
+              if (spec.rule.edition.isNotEmpty)
+                Text(spec.rule.edition, style: Theme.of(context).textTheme.bodySmall),
+            ],
           ),
         ],
       ),
@@ -280,13 +333,48 @@ class TrendPanel extends StatelessWidget {
   }
 }
 
+class _RecentCard extends StatelessWidget {
+  const _RecentCard(this.book, this.entry);
+  final Logbook book;
+  final Entry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = entry, o = e.active?.outcome;
+    final note = e.comparisonNote;
+    final heading = o == null
+        ? plural(e.result.accepted.length, 'positie', 'posities')
+        : o.maximum == null
+        ? plural(o.total, 'punt', 'punten')
+        : '$o · ${pct(o.percent!)}';
+    return ListTile(
+      title: Text(
+        heading,
+        style: const TextStyle(
+          fontWeight: FontWeight.w700,
+          fontFeatures: [FontFeature.tabularFigures()],
+        ),
+      ),
+      subtitle: Text(
+        [
+          '${fmtDate(e.visit.date)} · kaart ${e.number}',
+          if (note != null) note else e.spec.title,
+        ].join(' · '),
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => showPage(context, ReviewScreen(book, e.card)),
+    );
+  }
+}
+
 class CardList extends StatelessWidget {
-  const CardList(this.book, this.entries, {super.key});
+  const CardList(this.book, this.entries, {super.key, this.title = 'Kaarten in deze groep'});
+  final String title;
   final Logbook book;
   final List<Entry> entries;
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Kaarten in deze groep')),
+    appBar: AppBar(title: Text(title)),
     body: ListenableBuilder(
       listenable: book,
       builder: (_, _) => ListView.builder(
@@ -294,13 +382,28 @@ class CardList extends StatelessWidget {
         itemCount: entries.length,
         itemBuilder: (context, i) {
           final e = entries[i], o = e.active?.outcome;
-          if (o == null || book.data.cards[e.card.id] != e.card) return const SizedBox.shrink();
-          return ListTile(
+          if (book.data.cards[e.card.id] != e.card) return const SizedBox.shrink();
+          final row = ListTile(
             leading: Thumbnail(book, e.result.photo, size: 44, turns: e.result.turns),
             title: Text('${fmtDate(e.visit.date, year: true)} · kaart ${e.number}'),
-            subtitle: Text('$o · ${pct(o.percent)} · ${e.active!.method}'),
+            subtitle: Text(
+              o == null
+                  ? 'Posities zonder score'
+                  : [
+                      if (o.maximum == null) plural(o.total, 'punt', 'punten') else '$o',
+                      if (o.percent != null) pct(o.percent!),
+                      e.active!.method,
+                      ?e.comparisonNote,
+                    ].join(' · '),
+            ),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => showPage(context, ReviewScreen(book, e.card)),
+          );
+          if (e.result.marks.isEmpty) return row;
+          return Column(
+            key: ValueKey(e.active?.id ?? e.card.id),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [row, GroupPanel(e.result), smallGap],
           );
         },
       ),
@@ -343,7 +446,7 @@ class Chart extends CustomPainter {
       p.dispose();
     }
 
-    final minScore = items.map((e) => e.active!.outcome.percent).reduce(math.min);
+    final minScore = items.map((e) => e.active!.outcome.percent!).reduce(math.min);
     final bottom = math.min(80, (minScore / 10).floor() * 10);
     double y(double value) => 12 + 112 * (100 - value) / (100 - bottom);
     for (final tick in [100, (100 + bottom) ~/ 2, bottom]) {
@@ -353,7 +456,7 @@ class Chart extends CustomPainter {
     }
     final dots = [
       for (final (i, e) in items.indexed)
-        Offset(x(items, size.width, i), y(e.active!.outcome.percent)),
+        Offset(x(items, size.width, i), y(e.active!.outcome.percent!)),
     ];
     final path = Path()..addPolygon(dots, false);
     final shade = Path.from(path)

@@ -137,7 +137,21 @@ class Spec {
     return n != null && n > 0 ? n : null;
   }
 
-  bool get measurable => rule.supported && measure == '.22 LR';
+  bool get measurable => rule.supported;
+  bool get centreOnly => measure != '.22 LR';
+  String get scoringLabel => centreOnly ? 'Middelpunt' : 'Lijncontact · .22 LR';
+  // This is a separate local paper rule. No diameter is inferred from a photo.
+  static final _centreRules = Expando<TargetProfile>();
+  TargetProfile? get scoringTarget {
+    final target = rule.target;
+    if (target == null || !centreOnly) return target;
+    return _centreRules[target] ??= TargetProfile.fromJson({
+      ...target.toJson(),
+      'lineBreakingRule': LineBreakingRule.centerOnly.name,
+      'rulesEdition': 'Lokaal · middelpunt v1 · ${rule.edition}',
+    });
+  }
+
   String get title => [rule.name, if (meters != null) '${formatNumber(meters!)} m'].join(' · ');
   String? get cohort => !rule.known || meters == null || measure.trim().isEmpty || measure == mixed
       ? null

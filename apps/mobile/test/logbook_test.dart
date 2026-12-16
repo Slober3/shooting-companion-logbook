@@ -196,7 +196,7 @@ void main() {
     m.choice = Choice.checked;
     expect(boundaries(w), isEmpty);
   });
-  test('SCO-01 no scale, wrong measure, unsupported target', () {
+  test('SCO-01 no scale, centre rule without a profile, unsupported target', () {
     final w = Work(
       Spec(rule: Rule.precision, measure: '.22 LR'),
       photo: 'test',
@@ -206,7 +206,7 @@ void main() {
     w.photo = null;
     expect(calculateScore(w)!.total, 10);
     w.spec.measure = '';
-    expect(calculateScore(w), isNull);
+    expect(calculateScore(w)!.total, 10);
     w.spec.rule = Rule.custom('Club');
     expect(calculateScore(w), isNull);
   });

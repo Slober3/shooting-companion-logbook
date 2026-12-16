@@ -172,8 +172,10 @@ class Intake {
     await book.setPref('input', {
       'visit': v.id,
       'sheet': sheet?.id,
+      'generation': sheet?.generation,
       'reference': reference,
       'camera': camera,
+      if (camera && Platform.isAndroid) 'batch': newId(),
       'paths': <String>[],
       'index': 0,
       'errors': <String>[],
@@ -194,7 +196,13 @@ class Intake {
       await start(v, sheet: sheet, camera: camera, reference: reference);
       List<XFile> files;
       try {
-        if (!camera && sheet == null) {
+        if (camera && Platform.isAndroid) {
+          final paths = await fileBridge.invokeListMethod<String>('capture', {
+            'batch': pending!['batch'],
+            'single': sheet != null,
+          });
+          files = [for (final path in paths ?? const <String>[]) XFile(path)];
+        } else if (!camera && sheet == null) {
           files = await picker.pickMultiImage(requestFullMetadata: false);
         } else {
           final f = await picker.pickImage(
@@ -225,6 +233,12 @@ class Intake {
     busy = true;
     try {
       if ((state['paths'] as List).isEmpty) {
+        if (state['batch'] is String) {
+          final paths = await fileBridge.invokeListMethod<String>('readCapture', {
+            'batch': state['batch'],
+          });
+          return await importPhotos(paths ?? [], duplicate: duplicate, onImported: onImported);
+        }
         LostDataResponse lost;
         try {
           lost = await picker.retrieveLostData();
@@ -296,20 +310,43 @@ class Intake {
           !await duplicate(photo.hash)) {
         await book.setPref('input', next);
       } else {
-        final c = await book.attach(
-          v,
-          photo,
-          sheet: card,
-          reference: state['reference'],
-          allowDuplicate: true,
-          queuePrint: onImported != null && state['reference'] != true,
-          remaining: next,
-        );
-        if (state['reference'] != true && onImported != null) await onImported(c);
+        try {
+          final c = await book.attach(
+            v,
+            photo,
+            expectedGeneration: state['generation'] as int?,
+            sheet: card,
+            reference: state['reference'],
+            allowDuplicate: true,
+            queuePrint: onImported != null && state['reference'] != true,
+            remaining: next,
+          );
+          if (state['reference'] != true && onImported != null) await onImported(c);
+        } on PhotoChanged catch (e) {
+          errors.add(e.message);
+          next['errors'] = List.of(errors);
+          await book.setPref('input', next);
+        }
       }
       state = next;
     }
     await book.setPref('input', null);
+    final batch = state['batch'];
+    if (batch is String && p.basename(batch) == batch && errors.isEmpty) {
+      final dir = p.join(book.root.path, 'logbook-camera', batch);
+      for (final path in paths) {
+        if (p.dirname(path) != dir || !RegExp(r'^\d+\.jpg$').hasMatch(p.basename(path))) continue;
+        final staged = File(path);
+        try {
+          final hash = await fileDigest(staged);
+          if (book.data.photos.containsKey(hash) && await fileDigest(book.media(hash)) == hash) {
+            await staged.delete();
+          }
+        } on FileSystemException {
+          /* Already committed. Keep the extra copy if uncertain. */
+        }
+      }
+    }
     return errors;
   }
 }

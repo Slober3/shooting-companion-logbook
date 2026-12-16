@@ -46,8 +46,11 @@ void main() {
       result(v, 8, 10, group: spec()..measure = ''),
     ];
     final report = calculateReports(History([v], list, Filter()).entries);
-    expect(report.missing, 3);
-    expect(report.groups.length, 6);
+    expect(report.missing, 2);
+    expect(report.groups.length, 7);
+    final standard = report.groups[list.last.active!.cohort]!;
+    expect(standard.entries.single.card, same(list.last));
+    expect(standard.title, contains('Handmatig · standaard'));
     expect(report.groups.values.first.entries.length, 2);
   });
   test('ANA-03 first attempt per card, proposal is immutable and manual excluded', () {
