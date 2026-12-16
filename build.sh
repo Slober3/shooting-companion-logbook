@@ -27,6 +27,6 @@ jar --create --file "$out/classes.jar" -C "$out/classes" .
 grep -E '^(package:|launchable-activity:|minSdkVersion:|sdkVersion:|targetSdkVersion:|uses-permission:)' "$out/badging.txt"
 version=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" "$out/badging.txt" | head -1)
 test -n "$version"
-apk="build/Scorelog-$version.apk"
+apk="build/Scorelog-Klassiek-$version.apk"
 cp "$out/signed.apk" "$apk"
 sha256sum "$apk"

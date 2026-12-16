@@ -1,0 +1,60 @@
+name: Scorelog Klassiek APK
+on:
+  push:
+    branches:
+      - 'rollback/0.4.4-classic'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'Slober3/shooting-companion-logbook' && github.ref == 'refs/heads/rollback/0.4.4-classic'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Haal alleen deze revisie op
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Gebruik JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          overwrite-settings: false
+
+      - name: Controleer de Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ANDROID_HOME:?Android SDK ontbreekt}"
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/aapt2" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platforms;android-36" "build-tools;36.0.0"
+          fi
+
+      - name: Controleer de handmatige scores
+        run: bash tests/run.sh
+
+      - name: Bouw en controleer de test-APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e build/local-test.p12
+          test ! -e build/local-test.pass
+          bash build.sh
+          bash verify.sh
+
+      - name: Bewaar uitsluitend APK en controlesom
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Scorelog-Klassiek-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/Scorelog-Klassiek-1.0.0.apk
+            build/Scorelog-Klassiek-1.0.0.apk.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          include-hidden-files: false

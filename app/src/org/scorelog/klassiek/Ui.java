@@ -1,4 +1,4 @@
-package org.scorelog.manual;
+package org.scorelog.klassiek;
 
 import android.app.Activity;
 import android.content.res.ColorStateList;
@@ -20,26 +20,17 @@ final class Ui {
       WHITE = 0xffffffff,
       FAINT = 0xffefefea,
       WARN = 0xff8a480d,
-      CREAM = 0xffffedcf,
-      RED = 0xffa53824,
-      DARK = 0xff172e2e;
+      RED = 0xffa53824;
   static final int FILL = -1, WRAP = -2;
   static final Locale NL = new Locale("nl", "BE");
   static final String BACK = "back",
-      PLUS = "plus",
       NEXT = "next",
       HISTORY = "history",
       CHECK = "check",
-      UNDO = "undo",
-      MORE = "more",
       LOCK = "lock",
       PEN = "pen",
       BIN = "bin",
-      CLOSE = "close",
-      MINUS = "minus",
-      DOWN = "down",
-      HOME = "home",
-      HELP = "help";
+      HOME = "home";
   final Activity a;
   final float density;
 
@@ -203,6 +194,14 @@ final class Ui {
     return g;
   }
 
+  ImageView symbol(String key, int ink, int size) {
+    ImageView picture = new ImageView(a);
+    picture.setScaleType(ImageView.ScaleType.CENTER);
+    picture.setImageDrawable(glyph(key, ink, size));
+    picture.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    return picture;
+  }
+
   ImageButton icon(String key, String title, int ink, Runnable action) {
     ImageButton b = new ImageButton(a);
     b.setImageDrawable(glyph(key, ink, 24));
@@ -270,22 +269,8 @@ final class Ui {
           path(c, 11, 5, 4, 12, 11, 19);
           path(c, 5, 12, 20, 12);
           break;
-        case PLUS:
-          path(c, 5, 12, 19, 12);
-          path(c, 12, 5, 12, 19);
-          break;
-        case MINUS:
-          path(c, 5, 12, 19, 12);
-          break;
-        case CLOSE:
-          path(c, 6, 6, 18, 18);
-          path(c, 18, 6, 6, 18);
-          break;
         case NEXT:
           path(c, 9, 5, 16, 12, 9, 19);
-          break;
-        case DOWN:
-          path(c, 6, 9, 12, 15, 18, 9);
           break;
         case HISTORY:
           c.drawArc(3, 3, 21, 21, 212, 302, false, p);
@@ -294,15 +279,6 @@ final class Ui {
           break;
         case CHECK:
           path(c, 4, 12, 10, 18, 20, 6);
-          break;
-        case UNDO:
-          path(c, 9, 4, 3, 10, 9, 16);
-          path(c, 4, 10, 14, 10);
-          c.drawArc(7, 10, 21, 24, -90, 108, false, p);
-          break;
-        case MORE:
-          p.setStyle(Paint.Style.FILL);
-          for (int i = 6; i <= 18; i += 6) c.drawCircle(12, i, 1.65f, p);
           break;
         case LOCK:
           c.drawRoundRect(5, 10, 19, 21, 2, 2, p);
@@ -324,12 +300,6 @@ final class Ui {
           break;
         case HOME:
           path(c, 3, 11, 12, 3, 21, 11, 21, 21, 15, 21, 15, 14, 9, 14, 9, 21, 3, 21, 3, 11);
-          break;
-        case HELP:
-          c.drawCircle(12, 12, 9, p);
-          c.drawArc(9, 7, 15, 13, 180, 265, false, p);
-          path(c, 12, 13, 12, 14);
-          path(c, 12, 17, 12, 17.1f);
           break;
       }
       c.restore();

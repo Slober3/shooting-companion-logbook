@@ -1,43 +1,32 @@
-# Scorelog
+# Scorelog Klassiek
 
-Een klein Nederlandstalig Android-logboek voor het handmatig overschrijven van cijfers na afloop van een sessie. Alles blijft in de privéopslag van de app. Er zijn geen netwerkrechten, accounts of externe diensten.
+Zelfstandig Android-logboek met de route **Alleen score** van versie 0.4.4 als visuele referentie. De app werkt offline en vraagt geen machtigingen. Android 9 of nieuwer, pakket `org.scorelog.klassiek`, versie 1.0.0 (1).
 
-- **BR50** heeft 25 afzonderlijke wedstrijdvakken en een eigen eindscore.
-- **ISSF** gebruikt een overgenomen eindscore.
-- **Historiek** opent een eerder opgeslagen sessie. Je kunt een waarde aanpassen, later aanvullen of de sessie na bevestiging verwijderen.
-- **Evolutie** toont opgeslagen totaalcijfers per invoertype, herkomst en maximum. De datums kunnen worden gefilterd.
+## Gebruik
 
-## Betekenis van de cijfers
+Kies in **Nieuwe sessie** voor ISSF of BR50. Neem de cijfers over en tik op **Opslaan**. Het resultaat blijft lokaal in de app. **Nieuwe sessie** en **Naar hoofdscherm** brengen je terug bij de twee keuzes. Ga voor een correctie naar **Historiek**, open de sessie en kies **Score en details**.
 
-Elk vak bevat één decimaal getal of blijft open. Een nieuwe waarde vervangt de vorige. Een ingevoerde nul telt mee. Een deel van de ingevulde vakken geeft een deelsom. Als alle vakken ingevuld zijn, geldt hun som als totaal. Een eigen eindscore heeft voorrang, ook bij nul. De knop **Als eindscore** kopieert de op dat moment zichtbare som eenmalig.
+- ISSF gebruikt je eigen eindscore. Het maximum mag leeg blijven.
+- BR50 heeft 25 genummerde velden. Tik opnieuw op een ingevuld veld om het cijfer te vervangen. Een streepje betekent open. Nul is een waarde. Met het toetsenbord kun je naar een volgend vak gaan of een veld overslaan.
+- Bij 1 tot 24 ingevulde velden zie je een deelscore. Met alle 25 ingevuld wordt de som het totaal. Een expliciete eindscore krijgt voorrang. Wis deze om weer de onderliggende vakwaarden te gebruiken.
+- Zonder cijfers blijft de sessie ongescoord. De app bewaart pas bij **Opslaan**. Verwijdering van deze zelfstandige app wist haar lokale opslag.
 
-Zonder bekend maximum blijft een totaal apart. De grafiek combineert uitsluitend vergelijkbare reeksen. Open en onvolledige sessies staan apart van berekende gemiddelden.
+De illustraties zijn decoratief. De app omvat alleen handmatige invoer, lokale opslag en Historiek. Er is geen import of gegevensoverdracht tussen apps.
 
-## Lokaal bouwen en controleren
+## Schone build op Linux
 
-Gebruik Linux, Bash, zip, Python 3 en een JDK met ondersteuning voor Java 17. Getest met OpenJDK 21. Installeer vooraf Android SDK Platform 36 en Build Tools 36.0.0 en stel `ANDROID_HOME` in op die SDK. Na installatie van deze vereisten werkt de bouw offline.
+Gebruik Bash, JDK 21, Python 3, zip en GNU coreutils. Installeer vooraf Android SDK Platform 36 en Build Tools 36.0.0 via de SDK Manager. Laat `ANDROID_HOME` naar de SDK wijzen. Alle volgende stappen werken daarna zonder netwerk, vanuit de uitgepakte bronmap.
 
 ```bash
 bash tests/run.sh
 bash build.sh
+bash verify.sh
 ```
 
-De lokale test-APK staat in `build/Scorelog-1.0.0.apk`. Het pakket is `org.scorelog.manual` voor Android 9 en hoger. Het bouwscript maakt bij de eerste uitvoering een lokale testsleutel aan. Houd de volledige map `build/` privé. Deze testondertekening is uitsluitend bedoeld voor lokale ontwikkeling.
+De test gebruikt fictieve cijfers voor BR50 en ISSF. De controle verifieert pakket, versie, Android-niveau, machtigingen, klassen, uitlijning en ondertekening. De uitvoer staat in `build/Scorelog-Klassiek-1.0.0.apk` en `build/Scorelog-Klassiek-1.0.0.apk.sha256`. Controleer een gedownloade kopie met `sha256sum -c Scorelog-Klassiek-1.0.0.apk.sha256` in de map met beide bestanden.
 
-## Voorbeeld op een lege emulator
+## Ondertekening en CI
 
-Open Scorelog en kies BR50. Vul vak 1 met 0, laat vak 2 leeg en vul vak 3 met 9. Tik vak 3 opnieuw aan en vervang de waarde door 8. Sla op. Er zijn twee vakken ingevuld en de deelsom is 8. Ga terug naar het hoofdscherm en controleer via Historiek dat de waarden bewaard zijn.
+Een schone bouwmap krijgt een tijdelijke lokale testsleutel. Alleen nieuwe builds met dezelfde lokale sleutel kunnen dezelfde installatie bijwerken. Deel de map `build/` nooit. Deze bron bevat geen releasesleutel. Elke schone CI-run krijgt een eigen testsleutel. Reken daarom niet op een update over een eerder geïnstalleerde testversie. Verwijder bij een handtekeningconflict geen installatie met gegevens die je wilt behouden.
 
-## Bronindeling
-
-De Java-bestanden staan in `app/src/org/scorelog/manual/`.
-
-| Onderdeel | Bestanden |
-|---|---|
-| Schermen en navigatie | `MainActivity` en `Ui` |
-| Invoer en totalen | `Logbook`, `Ledger`, `ScoreSheet` |
-| Geordende vakwaarden | `BoxReport` en `BoxTable` |
-| Opslag in SQLite | `Archive` |
-| Beschrijvende tijdlijn | `Journal`, `Analysis` en `ScoreChart` |
-
-De tests in `tests/` gebruiken fictieve getallen. Het logboek kent geen online reservekopie. Verwijderde sessies of gewiste appgegevens kunnen niet door de app worden teruggezet.
+De workflow in `.github/workflows/scorelog-klassiek.yml` draait alleen bij een push naar `rollback/0.4.4-classic` in de aangewezen repository. De download in Actions bevat alleen de test-APK en de SHA-256. Het archief verloopt na 14 dagen of eerder als het beleid van de repository dit vereist.

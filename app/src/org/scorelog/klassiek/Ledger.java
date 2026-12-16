@@ -1,6 +1,6 @@
-package org.scorelog.manual;
+package org.scorelog.klassiek;
 
-import static org.scorelog.manual.Logbook.*;
+import static org.scorelog.klassiek.Logbook.*;
 
 import java.math.BigDecimal;
 
@@ -8,7 +8,7 @@ import java.math.BigDecimal;
 final class Ledger {
   enum Source {
     MANUAL("Ingevulde eindscore"),
-    CARD("Som van vakken"),
+    CARD("Score uit kaart"),
     PARTIAL("Deelscore"),
     EMPTY("Nog niet gescoord");
     final String label;

@@ -1,15 +1,17 @@
-package org.scorelog.manual;
+package org.scorelog.klassiek;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Arrays;
+import java.util.Objects;
 import java.util.UUID;
 
 final class Logbook {
   static final int CELLS = 25;
 
   enum Variant {
-    ISSF("ISSF · eindscore"),
-    BR50("BR50 · 25 vakken");
+    ISSF("ISSF · 50 m geweer"),
+    BR50("BR50 · België");
     private final String label;
 
     Variant(String label) {
@@ -74,8 +76,10 @@ final class Logbook {
       return n;
     }
 
-    boolean empty() {
-      return total == null && filled() == 0;
+    boolean same(Scores other) {
+      return Objects.equals(total, other.total)
+          && Objects.equals(maximum, other.maximum)
+          && Arrays.equals(boxes, other.boxes);
     }
 
     String sum() {

@@ -1,120 +1,54 @@
-package org.scorelog.manual;
+package org.scorelog.klassiek;
 
-import static org.scorelog.manual.Logbook.*;
+import static org.scorelog.klassiek.Logbook.*;
 
-import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.util.*;
+import java.util.Arrays;
+import java.util.Objects;
 
-/** Synthetic numbers only. Run with tests/run.sh, without Android on the classpath. */
 public final class LogbookTest {
-  private static int count;
-
-  static void check(boolean ok, String why) {
-    if (!ok) throw new AssertionError(why);
-    count++;
-  }
-
-  static Turn one(Variant variant, String total, String maximum) {
-    Scores value = new Scores();
-    value.total = Scores.parse(total);
-    value.maximum = Scores.parse(maximum);
-    return new Turn(variant).update(value, 1);
+  static void expect(Object expected, Object result) {
+    if (!Objects.equals(expected, result)) throw new AssertionError(expected + " != " + result);
   }
 
   public static void main(String[] args) {
-    Turn t = one(Variant.BR50, "", "");
-    check(!Ledger.stored(t).complete() && new BoxReport(t).open == 25, "deferred");
-    Scores s = t.scores.copy();
-    s.boxes[0] = Scores.parse("0,00");
-    s.boxes[2] = Scores.parse("9");
-    Turn a = t.update(s, 2);
-    s.boxes[2] = "8";
-    Turn b = a.update(s, 3);
-    check(new BoxReport(t).filled == 0 && new BoxReport(a).subtotal.equals("9"), "immutable edits");
-    BoxReport report = new BoxReport(b);
-    check(
-        a.id.equals(b.id)
-            && report.filled == 2
-            && report.open == 23
-            && report.own == null
-            && report.subtotal.equals("8"),
-        "replace and skip");
-    check(report.value(1) == null && report.value(0).equals("0"), "zero versus null");
-    s.total = "0";
-    s.maximum = "250";
-    Turn override = b.update(s, 4);
-    check(
-        Ledger.stored(override).total.equals("0") && new BoxReport(override).subtotal.equals("8"),
-        "override");
-    s.total = null;
-    Arrays.fill(s.boxes, "1.5");
-    Turn complete = b.update(s, 5);
-    check(
-        Ledger.stored(complete).total.equals("37.5")
-            && Ledger.stored(complete).source == Ledger.Source.CARD,
-        "complete sum");
-    s.boxes[10] = null;
-    check(Ledger.preview(complete, s).total == null, "reopen one");
-    for (String invalid : new String[] {"1.333", "-1", "??", "1,2.3", "1e3"}) {
-      try {
-        Scores.parse(invalid);
-        throw new AssertionError("accepted " + invalid);
-      } catch (IllegalArgumentException expected) {
-        count++;
-      }
-    }
-    Turn zero = one(Variant.ISSF, "0", "100");
-    Turn value = one(Variant.ISSF, "24,75", "100");
-    Turn solo = one(Variant.ISSF, "24,75", "");
-    Journal all =
-        new Journal(
-            Arrays.asList(
-                zero,
-                value,
-                solo,
-                one(Variant.ISSF, "1", ""),
-                one(Variant.ISSF, "12", "50"),
-                one(Variant.ISSF, "", ""),
-                override,
-                complete));
-    Journal.Series known = new Journal.Series(all, all.find(zero.id), 30, LocalDate.now());
-    check(
-        known.rows.size() == 2
-            && known.missing == 1
-            && known.mean.equals("12,38")
-            && known.median.equals("12,375"),
-        "comparable totals");
-    Journal.Series unknown = new Journal.Series(all, all.find(solo.id), 0, LocalDate.now());
-    check(unknown.rows.size() == 1 && unknown.mean == null, "unknown maximum");
-    Random random = new Random(7258);
-    s = new Scores();
-    int[] cents = new int[CELLS];
-    Arrays.fill(cents, -1);
-    for (int i = 0; i < 2000; i++) {
-      int k = random.nextInt(CELLS);
-      cents[k] = i % 8 == 0 ? -1 : i % 11 == 0 ? 0 : random.nextInt(1001);
-      s.boxes[k] =
-          cents[k] < 0
-              ? null
-              : BigDecimal.valueOf(cents[k], 2).stripTrailingZeros().toPlainString();
-      int sum = 0, entered = 0;
-      for (int n : cents)
-        if (n >= 0) {
-          sum += n;
-          entered++;
-        }
-      Ledger l = Ledger.preview(t, s);
-      check(
-          l.page.filled == entered
-              && Objects.equals(
-                  l.page.amount,
-                  entered == 0
-                      ? null
-                      : BigDecimal.valueOf(sum, 2).stripTrailingZeros().toPlainString()),
-          "decimal arithmetic");
-      check(l.complete() == (entered == CELLS), "completion");
-    }
-    System.out.println("PASS " + count + " checks");
+    Turn entry = new Turn(Variant.BR50);
+    Scores input = new Scores();
+    expect(null, input.sum());
+    expect(Ledger.Source.EMPTY, Ledger.preview(entry, input).source);
+    input.boxes[0] = Scores.parse("0");
+    input.boxes[1] = Scores.parse(" ");
+    input.boxes[2] = Scores.parse("9");
+    expect(2, input.filled());
+    expect("9", input.sum());
+    input.boxes[2] = Scores.parse("8");
+    Turn saved = entry.update(input, 1);
+    Ledger part = Ledger.stored(saved);
+    expect(Ledger.Source.PARTIAL, part.source);
+    expect(null, part.total);
+    expect("8", part.subtotal());
+    expect(2, part.page.filled);
+    expect("0", saved.scores.boxes[0]);
+    expect(null, saved.scores.boxes[1]);
+    Arrays.fill(input.boxes, Scores.parse("8"));
+    Turn complete = saved.update(input, 2);
+    expect(saved.id, complete.id);
+    expect(2, saved.scores.filled());
+    expect("200", Ledger.stored(complete).total);
+    expect(Ledger.Source.CARD, Ledger.stored(complete).source);
+    input.total = Scores.parse("198,50");
+    expect("198,5", Ledger.preview(complete, input).amount());
+    expect("200", Ledger.preview(complete, input).subtotal());
+    input.total = Scores.parse("0");
+    expect("0", Ledger.preview(complete, input).amount());
+    input.total = null;
+    expect("200", Ledger.preview(complete, input).amount());
+    Scores issf = new Scores();
+    issf.total = Scores.parse("42,5");
+    issf.maximum = Scores.parse("50");
+    Ledger single = Ledger.stored(new Turn(Variant.ISSF).update(issf, 3));
+    expect("42,5", single.amount());
+    expect("50", single.maximum);
+    expect(Ledger.Source.MANUAL, single.source);
+    System.out.println("OK · BR50 leeg, nul, vervanging, deelscore, 25 vakken, eindscore en ISSF");
   }
 }

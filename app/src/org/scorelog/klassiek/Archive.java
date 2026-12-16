@@ -1,6 +1,6 @@
-package org.scorelog.manual;
+package org.scorelog.klassiek;
 
-import static org.scorelog.manual.Logbook.*;
+import static org.scorelog.klassiek.Logbook.*;
 
 import android.content.ContentValues;
 import android.content.Context;
@@ -76,6 +76,15 @@ final class Archive extends SQLiteOpenHelper {
   Turn save(Turn original, Scores values) {
     Turn t = original.update(values, System.currentTimeMillis());
     Ledger.stored(t);
+    SQLiteDatabase db = getWritableDatabase();
+    ContentValues row = row(t);
+    if (original.saved == 0) db.insertOrThrow("sessions", null, row);
+    else if (db.update("sessions", row, "id=? AND revision=?", keys(original)) != 1)
+      throw new IllegalStateException("Sessie gewijzigd");
+    return t;
+  }
+
+  private ContentValues row(Turn t) {
     ContentValues row = new ContentValues();
     row.put("id", t.id);
     row.put("day", t.day);
@@ -87,16 +96,23 @@ final class Archive extends SQLiteOpenHelper {
     JSONArray fields = new JSONArray();
     for (String v : t.scores.boxes) fields.put(v == null ? JSONObject.NULL : v);
     row.put("fields", fields.toString());
-    SQLiteDatabase db = getWritableDatabase();
-    if (original.saved == 0) db.insertOrThrow("sessions", null, row);
-    else if (db.update("sessions", row, "id=? AND revision=?", keys(original)) != 1)
-      throw new IllegalStateException("Sessie gewijzigd");
-    return t;
+    return row;
   }
 
-  void remove(Turn t) {
-    if (getWritableDatabase().delete("sessions", "id=? AND revision=?", keys(t)) != 1)
-      throw new IllegalStateException("Sessie gewijzigd");
+  // A stale selection cannot partially remove a batch or overwrite a newer row on undo.
+  void changeSelection(List<Turn> selected, boolean restore) {
+    SQLiteDatabase db = getWritableDatabase();
+    db.beginTransaction();
+    try {
+      for (Turn t : selected) {
+        if (restore) db.insertOrThrow("sessions", null, row(t));
+        else if (db.delete("sessions", "id=? AND revision=?", keys(t)) != 1)
+          throw new IllegalStateException("Sessie gewijzigd");
+      }
+      db.setTransactionSuccessful();
+    } finally {
+      db.endTransaction();
+    }
   }
 
   private static String[] keys(Turn t) {

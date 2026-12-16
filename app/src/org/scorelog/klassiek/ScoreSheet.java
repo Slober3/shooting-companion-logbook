@@ -1,7 +1,7 @@
-package org.scorelog.manual;
+package org.scorelog.klassiek;
 
-import static org.scorelog.manual.Logbook.*;
-import static org.scorelog.manual.Ui.*;
+import static org.scorelog.klassiek.Logbook.*;
+import static org.scorelog.klassiek.Ui.*;
 
 import android.app.Dialog;
 import android.os.Bundle;
@@ -16,13 +16,11 @@ final class ScoreSheet extends Dialog {
   private final MainActivity a;
   private final Turn target;
   private final boolean grid;
-  private boolean shortGrid;
   private final Ui ui;
   private final EditText[] cells = new EditText[CELLS];
   private EditText total, maximum;
-  private TextView sum, note, take, help, activeField, commit, dismissAction;
+  private TextView sum, note, take, help, activeField;
   private boolean submitted;
-  private final boolean create;
   private String proposal;
   private final TextWatcher watch =
       new TextWatcher() {
@@ -39,7 +37,6 @@ final class ScoreSheet extends Dialog {
     super(a, R.style.App);
     this.a = a;
     this.target = target;
-    this.create = target.saved == 0;
     this.grid = target.variant == Variant.BR50;
     this.ui = a.ui;
     setOwnerActivity(a);
@@ -74,13 +71,9 @@ final class ScoreSheet extends Dialog {
       activeField.setVisibility(View.GONE);
     }
     LinearLayout body = ui.scroll(p);
-    float fontScale = a.getResources().getConfiguration().fontScale;
-    shortGrid = grid && fontScale <= 1.1f;
-    ui.pad(body, ui.compact() ? 12 : 18, shortGrid ? 2 : 6, shortGrid ? 2 : 8);
-    if (!shortGrid) {
-      ui.line(body, ui.tag(target.variant.title(), SUB));
-      ui.gap(body, 11);
-    }
+    ui.pad(body, ui.compact() ? 12 : 18, 6, 8);
+    ui.line(body, ui.tag(target.variant.title(), SUB));
+    ui.gap(body, 11);
 
     LinearLayout values = ui.line(body, ui.row());
     LinearLayout left = ui.flex(values, ui.col());
@@ -91,22 +84,15 @@ final class ScoreSheet extends Dialog {
     maximum = field(right, "Maximum", target.scores.maximum, true);
     maximum.setHint("Onbekend");
     connect(total, maximum);
-    if (!shortGrid) ui.gap(body, 7);
+    ui.gap(body, 7);
     help = ui.line(body, ui.label("", 14, SUB, false));
-    if (shortGrid) help.setVisibility(View.GONE);
     if (grid) {
-      ui.gap(body, shortGrid ? 8 : 13);
+      ui.gap(body, 13);
       LinearLayout label = ui.line(body, ui.row());
-      ui.flex(
-          label,
-          ui.label(
-              shortGrid ? "BR50 · 25 vakken" : "Wedstrijdvakken", shortGrid ? 16 : 17, INK, true));
-      ui.add(label, ui.label("–  open   ·   0 telt", 14, SUB, false), WRAP, WRAP)
-          .setContentDescription("Een streepje is open. Nul is een ingevoerde waarde.");
-      ui.gap(body, 4);
-      ui.line(
-          body, ui.label("Eén score per vak. Nieuwe invoer vervangt de vorige.", 14, SUB, false));
-      ui.gap(body, 9);
+      ui.flex(label, ui.label("Wedstrijdvakken", 17, INK, true));
+      ui.add(label, ui.label("Leeg ≠ 0", 14, SUB, false), WRAP, WRAP)
+          .setContentDescription("Leeg is niet hetzelfde als nul");
+      ui.gap(body, 7);
       for (int row = 0; row < 5; row++) {
         LinearLayout line = ui.line(body, ui.row());
         for (int col = 0; col < 5; col++) {
@@ -118,7 +104,7 @@ final class ScoreSheet extends Dialog {
           cells[i] = e;
           connect(i == 0 ? maximum : cells[i - 1], e);
         }
-        ui.gap(body, shortGrid ? 5 : 6);
+        ui.gap(body, 6);
       }
     }
     if (!grid) ui.gap(body, 20);
@@ -156,10 +142,12 @@ final class ScoreSheet extends Dialog {
     ui.pad(note, 0, 3, 0);
     LinearLayout actions = ui.line(p, ui.row());
     ui.pad(actions, 14, 8, 10);
-    dismissAction = ui.add(actions, ui.link("Annuleren", this::cancel), WRAP, 52);
+    TextView dismissAction = ui.add(actions, ui.link("Annuleren", this::cancel), WRAP, 52);
     ui.pad(dismissAction, 10, 6, 6);
     ui.gap(actions, 8);
-    commit = ui.flex(actions, ui.primary("Opslaan", this::apply));
+    TextView commit = ui.flex(actions, ui.primary("Opslaan", this::apply));
+    commit.setSingleLine(false);
+    commit.setMaxLines(2);
     ui.pad(commit, 9, 6, 6);
     total.addTextChangedListener(watch);
     maximum.addTextChangedListener(watch);
@@ -189,25 +177,12 @@ final class ScoreSheet extends Dialog {
   }
 
   private EditText field(LinearLayout parent, String name, String initial, boolean end) {
-    boolean inset = shortGrid && !end;
     TextView label =
-        end
-            ? ui.label(name, 16, INK, true)
-            : ui.centered(name.substring(4), inset ? 12 : 13, SUB, true);
+        end ? ui.label(name, 16, INK, true) : ui.centered(name.substring(4), 13, SUB, true);
     EditText e = new EditText(a);
-    if (inset) {
-      FrameLayout tile = ui.add(parent, new FrameLayout(a), FILL, 48);
-      tile.addView(e, new FrameLayout.LayoutParams(FILL, FILL));
-      FrameLayout.LayoutParams pos =
-          new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP | Gravity.START);
-      pos.setMargins(ui.dp(6), ui.dp(3), 0, 0);
-      label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-      tile.addView(label, pos);
-    } else {
-      ui.line(parent, label);
-      ui.gap(parent, end ? 5 : 3);
-      ui.add(parent, e, FILL, end && !shortGrid ? 52 : 48);
-    }
+    ui.line(parent, label);
+    ui.gap(parent, end ? 5 : 3);
+    ui.add(parent, e, FILL, end ? 52 : 48);
     e.setId(View.generateViewId());
     label.setLabelFor(e.getId());
     e.setContentDescription(name);
@@ -220,7 +195,7 @@ final class ScoreSheet extends Dialog {
     e.setHintTextColor(SUB);
     e.setTextSize(end ? 17 : 16);
     e.setGravity(end ? Gravity.CENTER_VERTICAL : Gravity.CENTER);
-    ui.pad(e, end ? 9 : 1, inset ? 14 : 2, 2);
+    ui.pad(e, end ? 9 : 1, 2, 2);
     ui.card(e, WHITE, 11, 0xff859b95);
     e.setText(Scores.local(initial));
     e.setSelectAllOnFocus(true);
@@ -234,8 +209,7 @@ final class ScoreSheet extends Dialog {
     }
     e.setOnFocusChangeListener(
         (v, on) -> {
-          if (end) ui.card(e, on ? PALE : WHITE, 11, on ? TEAL : 0xff859b95);
-          else paintCell(e);
+          ui.card(e, on ? PALE : WHITE, 11, on ? TEAL : 0xff859b95);
           if (activeField == null) return;
           if (!on || end) {
             activeField.setVisibility(View.GONE);
@@ -251,27 +225,6 @@ final class ScoreSheet extends Dialog {
           }
         });
     return e;
-  }
-
-  private void paintCell(EditText e) {
-    String text = e.getText().toString();
-    String value = null;
-    boolean incomplete = false;
-    try {
-      value = Scores.parse(text);
-    } catch (IllegalArgumentException invalid) {
-      incomplete = true;
-    }
-    int bg = incomplete || value == null ? WHITE : BoxTable.background(value);
-    int ink = incomplete ? INK : BoxTable.ink(value);
-    int border = e.hasFocus() ? TEAL : incomplete || value == null ? 0xff94a69f : bg;
-    int state =
-        (e.hasFocus() ? 4 : 0) + (incomplete ? 3 : value == null ? 0 : "0".equals(value) ? 1 : 2);
-    if (!Integer.valueOf(state).equals(e.getTag())) {
-      ui.card(e, bg, 10, border);
-      e.setTag(state);
-    }
-    if (ink != e.getCurrentTextColor()) e.setTextColor(ink);
   }
 
   private EditText checking;
@@ -299,38 +252,24 @@ final class ScoreSheet extends Dialog {
 
   private void refresh() {
     proposal = null;
-    if (grid) for (EditText cell : cells) paintCell(cell);
-    commit.setText("Opslaan");
-    dismissAction.setText("Annuleren");
+    help.setText(
+        maximum.length() == 0 ? "Je mag het maximum leeg laten." : "Maximum voor deze sessie.");
     try {
       Scores proposed = input();
       Ledger l = Ledger.preview(target, proposed);
-      boolean defer = create && proposed.empty();
-      if (defer) commit.setText("Later invullen");
-      if (!create
-          && BoxReport.same(target.scores, proposed)
-          && !l.complete()
-          && maximum.length() == 0) dismissAction.setText("Later invullen");
       String detail = "";
-      total.setHint(l.source == Ledger.Source.CARD ? "Som vakken" : "Eigen score");
-      help.setText(
-          maximum.length() == 0
-              ? "Met een maximum kun je scores vergelijken."
-              : "Vergelijking per kaarttype en maximum.");
+      total.setHint(l.source == Ledger.Source.CARD ? "Van kaart" : "Eigen score");
       sum.setText(l.shortLabel());
-      if (defer) {
-        detail = "Sessie opslaan zonder score";
-      } else if (grid && l.source == Ledger.Source.MANUAL) {
-        sum.setText("Eigen eindscore " + l.amount() + " telt");
+      if (grid && l.source == Ledger.Source.MANUAL) {
         detail =
             l.page.amount == null
-                ? l.count() + " ingevuld"
-                : "Vakken samen " + l.subtotal() + " · " + l.page.filled + "/25 ingevuld";
+                ? "0/25 wedstrijdvakken"
+                : "Vakken " + l.subtotal() + " · eindscore telt";
       } else if (grid && l.source == Ledger.Source.CARD) {
-        detail = "Som van 25 wedstrijdvakken";
-      } else if (grid && l.source == Ledger.Source.PARTIAL && l.page.filled < CELLS) {
-        detail = l.count() + " · " + (CELLS - l.page.filled) + " open";
-      }
+        detail = "25/25 wedstrijdvakken";
+      } else if (grid && l.source == Ledger.Source.PARTIAL) {
+        detail = l.count() + " · onvolledig";
+      } else if (grid) detail = "0/25 wedstrijdvakken";
       if (grid
           && l.total == null
           && l.page.amount != null
